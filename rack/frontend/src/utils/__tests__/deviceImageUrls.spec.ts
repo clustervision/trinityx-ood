@@ -23,6 +23,8 @@ describe('deviceImageUrls', () => {
     expect(fileName(getVendorImageUrl(device('node', 3, 'FUJITSU'), 3))).toBe('fujitsu-3u.png');
     expect(fileName(getVendorImageUrl(device('node', 4, 'Bull SAS'), 4))).toBe('bull-4u.png');
     expect(fileName(getVendorImageUrl(device('node', 5, 'NEC'), 5))).toBe('nec-5u.png');
+    expect(fileName(getVendorImageUrl(device('node', 5, 'NEC Corporation'), 5))).toBe('nec-5u.png');
+    expect(fileName(getVendorImageUrl(device('node', 5, 'Connect Tech'), 5))).toBe('default-5u.png');
     expect(fileName(getVendorImageUrl(device('node', 6, 'Unknown'), 6))).toBe('default-6u.png');
     expect(fileName(getVendorImageUrl(device('controller', 7, ''), 7))).toBe('default-7u.png');
   });

@@ -25,7 +25,7 @@ export function getVendorImageUrl(device: Device, size: number): string {
   else if (vendor.includes('lenovo')) vendor = 'lenovo';
   else if (vendor.includes('fujitsu')) vendor = 'fujitsu';
   else if (vendor.includes('bull')) vendor = 'bull';
-  else if (vendor.includes('nec')) vendor = 'nec';
+  else if (/\bnec\b/.test(vendor)) vendor = 'nec'; // whole word: "connect" must not match
   else vendor = '';
   const validSizes = [1, 2, 3, 4, 5, 6, 7, 8];
   const safeSize = validSizes.includes(size) ? size : 1;
