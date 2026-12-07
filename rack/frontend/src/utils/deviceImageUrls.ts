@@ -5,8 +5,8 @@ function assetUrl(file: string): string {
   return new URL(`../assets/img/${file}`, import.meta.url).href;
 }
 
-/** Vendors with shipped chassis artwork; all others use default-* images. */
-const VENDORS_WITH_CHASSIS_ART = new Set(['supermicro', 'dell', 'hp', 'lenovo']);
+/** Vendors with shipped chassis artwork (1U to 8U); all others use default-* images. */
+const VENDORS_WITH_CHASSIS_ART = new Set(['supermicro', 'dell', 'hpe', 'lenovo', 'fujitsu', 'bull', 'nec']);
 
 export function getSwitchImageUrl(): string {
   return assetUrl('switch.png');
@@ -21,10 +21,13 @@ export function getVendorImageUrl(device: Device, size: number): string {
   let vendor = device.vendor ? device.vendor.toLowerCase() : '';
   if (vendor.includes('supermicro')) vendor = 'supermicro';
   else if (vendor.includes('dell')) vendor = 'dell';
-  else if (vendor.includes('hp')) vendor = 'hp';
+  else if (vendor.includes('hp')) vendor = 'hpe';
   else if (vendor.includes('lenovo')) vendor = 'lenovo';
+  else if (vendor.includes('fujitsu')) vendor = 'fujitsu';
+  else if (vendor.includes('bull')) vendor = 'bull';
+  else if (/\bnec\b/.test(vendor)) vendor = 'nec'; // whole word: "connect" must not match
   else vendor = '';
-  const validSizes = [1, 2, 3, 4, 8];
+  const validSizes = [1, 2, 3, 4, 5, 6, 7, 8];
   const safeSize = validSizes.includes(size) ? size : 1;
 
   if (!vendor || !VENDORS_WITH_CHASSIS_ART.has(vendor)) {
@@ -36,7 +39,8 @@ export function getVendorImageUrl(device: Device, size: number): string {
 export function getImageStack(device: Device): number[] {
   const h = deviceHeightU(device.height);
   if (isOtherDevicesType(device.type) && h === 0) return [0];
-  const availableSizes = [8, 4, 3, 2, 1];
+  // Other-devices artwork has no 5U-7U images; chassis artwork covers every height up to 8U.
+  const availableSizes = isOtherDevicesType(device.type) ? [8, 4, 3, 2, 1] : [8, 7, 6, 5, 4, 3, 2, 1];
 
   let remaining = h;
   const parts: number[] = [];
