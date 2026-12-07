@@ -53,6 +53,7 @@ class Rest():
         self.response = {"status": False, "status_code": 500, "content": ""}
         self.logger = Log.get_logger()
         self.get_ini_info()
+        self.hooks = {'response': self.resend_on_401}
         if str(self.security).lower() in ['y', 'yes', 'true']:
             self.security = True
         else:
@@ -79,7 +80,6 @@ class Rest():
             if parser.has_section('API'):
                 self.username = self.get_option(parser, 'API', 'USERNAME')
                 self.password = self.get_option(parser, 'API', 'PASSWORD')
-                self.secret_key = self.get_option(parser, 'API', 'SECRET_KEY')
                 self.protocol = self.get_option(parser, 'API', 'PROTOCOL')
                 daemon = self.get_option(parser, 'API', 'ENDPOINT')
                 self.daemon = f'{self.protocol}://{daemon}'
@@ -112,10 +112,32 @@ class Rest():
         return {"APP_URL": full_url}
 
 
+    def resend_on_401(self, response, *args, **kwargs):
+        """
+        A requests hook for every call to Luna: Luna refused the token it was sent, so log in
+        once more and resend, as the luna command line does. A call that carries no token,
+        the login itself, is left as it is, and so is the answer to the resent call. When
+        the login fails too, Luna's 401 stands.
+        """
+        sent = response.request
+        if (response.status_code != 401 or 'x-access-tokens' not in sent.headers
+                or getattr(sent, 'resent', False)):
+            return None
+        token = self.token()
+        if not token:
+            return None
+        response.close()
+        again = sent.copy()
+        again.headers['x-access-tokens'] = token
+        again.resent = True
+        return requests.Session().send(again, **kwargs)
+
+
     def token(self):
         """
         This method will fetch a valid token for further use.
         """
+        response = False
         data = {'username': self.username, 'password': self.password}
         daemon_url = f'{self.daemon}/token'
         self.logger.debug("Token URL => %s", daemon_url)
@@ -158,9 +180,9 @@ class Rest():
             with open(TOKEN_FILE, 'r', encoding='utf-8') as token:
                 token_data = token.read()
             try:
-                jwt.decode(token_data, str(self.secret_key), algorithms=['HS256'])
+                jwt.decode(token_data, options={'verify_signature': False, 'verify_exp': True, 'require': ['exp']})
                 response = token_data
-            except jwt.exceptions.DecodeError:
+            except (jwt.exceptions.DecodeError, jwt.exceptions.MissingRequiredClaimError):
                 self.logger.debug('Token Decode Error, Getting New Token.')
                 response = self.token()
             except jwt.exceptions.ExpiredSignatureError:
@@ -181,7 +203,7 @@ class Rest():
             daemon_url = f'{daemon_url}/{name}'
         self.logger.debug('GET URL => %s', daemon_url)
         try:
-            response = requests.get(url=daemon_url, headers=headers, timeout=self.timeout, verify=self.security)
+            response = requests.get(hooks=self.hooks, url=daemon_url, headers=headers, timeout=self.timeout, verify=self.security)
             self.logger.debug('Response %s & HTTP Code %s', response.content, response.status_code)
             data = response.json()
             if isinstance(data, dict) and 'message' in data:
@@ -216,7 +238,7 @@ class Rest():
         self.logger.debug('POST URL => %s', daemon_url)
         self.logger.debug('POST DATA => %s', data)
         try:
-            response = requests.post(url=daemon_url, json=data, headers=headers, timeout=self.timeout, verify=self.security)
+            response = requests.post(hooks=self.hooks, url=daemon_url, json=data, headers=headers, timeout=self.timeout, verify=self.security)
             self.logger.debug('Response %s & HTTP Code %s', response.content, response.status_code)
             if action == "add":
                 if response.status_code == 201:
@@ -264,7 +286,7 @@ class Rest():
         daemon_url = f'{self.daemon}/config/{table}/{name}/_delete'
         self.logger.debug('GET URL => %s', daemon_url)
         try:
-            response = requests.get(url=daemon_url, headers=headers, timeout=self.timeout, verify=self.security)
+            response = requests.get(hooks=self.hooks, url=daemon_url, headers=headers, timeout=self.timeout, verify=self.security)
             self.logger.debug('Response %s & HTTP Code %s', response.content, response.status_code)
             if response.status_code == 204:
                 self.response = {"status": True, "status_code": response.status_code, "content": {"message": f"{table.capitalize()} {name} is deleted successfully."}}
@@ -296,7 +318,7 @@ class Rest():
         daemon_url = f'{self.daemon}/{uri}'
         self.logger.debug("RAW URL => %s", daemon_url)
         try:
-            response = requests.get(url=daemon_url, headers=headers, timeout=self.timeout, verify=self.security)
+            response = requests.get(hooks=self.hooks, url=daemon_url, headers=headers, timeout=self.timeout, verify=self.security)
             self.logger.debug("Response %s & HTTP Code %s", response.content, response.status_code)
             data = response.json()
             if isinstance(data, dict) and 'message' in data:

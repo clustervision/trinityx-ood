@@ -58,6 +58,7 @@ class Rest():
             # Flask/WSGI code path may not call Log.init_log(); keep API alive with a fallback logger.
             self.logger = logging.getLogger('luna2-web')
         self.get_ini_info()
+        self.hooks = {'response': self.resend_on_401}
         self.security = True if self.security.lower() in ['y', 'yes', 'true']  else False
         urllib3.disable_warnings()
 
@@ -69,6 +70,7 @@ class Rest():
         """
         kwargs.setdefault('timeout', self.timeout)
         kwargs.setdefault('verify', self.security)
+        kwargs.setdefault('hooks', self.hooks)
         retries = Retry(
             total=60,
             backoff_factor=0.1,
@@ -128,7 +130,6 @@ class Rest():
             if parser.has_section('API'):
                 self.username = self.get_option(parser, 'API', 'USERNAME')
                 self.password = self.get_option(parser, 'API', 'PASSWORD')
-                self.secret_key = self.get_option(parser, 'API', 'SECRET_KEY')
                 protocol = self.get_option(parser, 'API', 'PROTOCOL')
                 daemon = self.get_option(parser, 'API', 'ENDPOINT')
                 self.daemon = f'{protocol}://{daemon}'
@@ -150,10 +151,32 @@ class Rest():
         return response
 
 
+    def resend_on_401(self, response, *args, **kwargs):
+        """
+        A requests hook for every call to Luna: Luna refused the token it was sent, so log in
+        once more and resend, as the luna command line does. A call that carries no token,
+        the login itself, is left as it is, and so is the answer to the resent call. When
+        the login fails too, Luna's 401 stands.
+        """
+        sent = response.request
+        if (response.status_code != 401 or 'x-access-tokens' not in sent.headers
+                or getattr(sent, 'resent', False)):
+            return None
+        token = self.token()
+        if not token:
+            return None
+        response.close()
+        again = sent.copy()
+        again.headers['x-access-tokens'] = token
+        again.resent = True
+        return requests.Session().send(again, **kwargs)
+
+
     def token(self):
         """
         This method will fetch a valid token for further use.
         """
+        response = False
         data = {'username': self.username, 'password': self.password}
         daemon_url = f'{self.daemon}/token'
         self.logger.debug(f'Token URL => {daemon_url}')
@@ -190,9 +213,9 @@ class Rest():
             with open(TOKEN_FILE, 'r', encoding='utf-8') as token:
                 token_data = token.read()
             try:
-                jwt.decode(token_data, self.secret_key, algorithms=['HS256'])
+                jwt.decode(token_data, options={'verify_signature': False, 'verify_exp': True, 'require': ['exp']})
                 response = token_data
-            except jwt.exceptions.DecodeError:
+            except (jwt.exceptions.DecodeError, jwt.exceptions.MissingRequiredClaimError):
                 self.logger.debug('Token Decode Error, Getting New Token.')
                 response = self.token()
             except jwt.exceptions.ExpiredSignatureError:

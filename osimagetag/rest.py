@@ -102,6 +102,8 @@ class Rest():
             allowed_methods={'GET', 'POST'},
         )
         self.session.mount('https://', HTTPAdapter(max_retries=self.retries))
+        # every call goes through this session: Luna refusing a token is one sign-in, one resend
+        self.session.hooks['response'].append(self.resend_on_401)
 
     def get_ini_info(self):
         """
@@ -122,7 +124,6 @@ class Rest():
             if parser.has_section('API'):
                 self.username = self.get_option(parser, 'API', 'USERNAME')
                 self.password = self.get_option(parser, 'API', 'PASSWORD')
-                self.secret_key = self.get_option(parser, 'API', 'SECRET_KEY')
                 protocol = self.get_option(parser, 'API', 'PROTOCOL')
                 daemon = self.get_option(parser, 'API', 'ENDPOINT')
                 self.daemon = f'{protocol}://{daemon}'
@@ -142,6 +143,27 @@ class Rest():
         else:
             self.errors.append(f'{option} is not found in {section} section in {INI_FILE}.')
         return response
+
+
+    def resend_on_401(self, response, *args, **kwargs):
+        """
+        A requests hook for every call to Luna: Luna refused the token it was sent, so log in
+        once more and resend, as the luna command line does. A call that carries no token,
+        the login itself, is left as it is, and so is the answer to the resent call. When
+        the login fails too, Luna's 401 stands.
+        """
+        sent = response.request
+        if (response.status_code != 401 or 'x-access-tokens' not in sent.headers
+                or getattr(sent, 'resent', False)):
+            return None
+        token = self.token()
+        if not token:
+            return None
+        response.close()
+        again = sent.copy()
+        again.headers['x-access-tokens'] = token
+        again.resent = True
+        return requests.Session().send(again, **kwargs)
 
 
     def token(self):
@@ -185,9 +207,9 @@ class Rest():
             with open(TOKEN_FILE, 'r', encoding='utf-8') as token:
                 token_data = token.read()
             try:
-                jwt.decode(token_data, self.secret_key, algorithms=['HS256'])
+                jwt.decode(token_data, options={'verify_signature': False, 'verify_exp': True, 'require': ['exp']})
                 response = token_data
-            except jwt.exceptions.DecodeError:
+            except (jwt.exceptions.DecodeError, jwt.exceptions.MissingRequiredClaimError):
                 self.logger.debug('Token Decode Error, Getting New Token.')
                 response = self.token()
             except jwt.exceptions.ExpiredSignatureError:

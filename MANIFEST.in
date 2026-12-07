@@ -16,7 +16,9 @@ graft rack
 graft slurm
 graft users
 
-# Frontend sources, earlier package builds and Python caches never ship.
+# Frontend sources, the tests that cover every app, earlier package builds and Python
+# caches never ship.
 prune */frontend
+prune tests
 prune dist
 global-exclude *.py[cod]
