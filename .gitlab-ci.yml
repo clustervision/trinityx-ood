@@ -29,9 +29,13 @@ include:
     file: '/pip-package-pipeline.yml'
     ref: 'main'
 
+# Setting stages replaces the included lists, so every stage the included pipelines use
+# must be named here too (package and check belong to pip-package-pipeline.yml).
 stages:
   - frontend
   - build
+  - package
+  - check
   - publish
 
 # The package is made from the built assets, and the per-app tarballs are uploaded
