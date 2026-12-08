@@ -29,18 +29,18 @@ __email__       = "sumit.sharma@clustervision.com"
 __status__      = "Development"
 
 
-import os
-
-home_dir = os.path.expanduser("~")
-if os.path.exists(home_dir) and os.access(home_dir, os.R_OK | os.W_OK):
-    TOKEN_FILE = f"{home_dir}/.luna-token.dat"
-else:
-    TOKEN_FILE = {
-        "error": f"The home directory '{home_dir}' does not exist or lacks read/write permissions."
-    }
-
-INI_FILE = '/trinity/local/ondemand/3.0/config/luna.ini'
 LICENSE = '/trinity/local/ondemand/3.0/LICENSE.txt'
+
+# trixd: the person's own login and the OnDemand account. Where trixd answers is read from
+# these files; with neither readable, the defaults below name trixd on this controller.
+TRIXD_PERSON_INI = '~/.trixd/trixd.ini'
+TRIXD_DIR = '~/.trixd'
+TRIXD_CONFIG_INI = '/trinity/local/ondemand/3.0/config/trixd.ini'
+TRIXD_DEFAULT_SOCKET = '/run/trixd/peercred.sock'
+TRIXD_DEFAULT_ENDPOINT = 'localhost:7071'
+TRIXD_DEFAULT_PROTOCOL = 'http'
+TRIXD_TIMEOUT = 10
+
 LOG_DIR = '/var/log/luna'
 TRIX_CONFIG = '/trinity/local/etc/prometheus_server/rules/trix.rules'
 ALERT_MANAGER_DIR = '/etc/trinity/passwords/prometheus'

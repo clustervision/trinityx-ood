@@ -40,6 +40,7 @@ from flask_cors import CORS
 from constant import LICENSE, APP_STATE
 from log import Log
 from rest import Rest
+import trixd_client
 from helper import Helper
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -51,6 +52,8 @@ HTTP_READ_TIMEOUT = 60
 LOGGER = Log.init_log('INFO')
 TABLE = 'monitor'
 TABLE_CAP = 'Alert Configurator'
+# The key this app's page reads the reason of a failed call from.
+FAILURE = 'response'
 app = Flask(__name__, static_folder="app/assets", static_url_path="/app/assets", template_folder="app")
 
 if APP_STATE is False: # FOR Development Only
@@ -112,13 +115,51 @@ def proxy_post():
         return jsonify({'error': str(e)}), 500
 
 
+@app.before_request
+def trixd_gate():
+    """
+    Nobody to sign in to trixd as yet: the password prompt, or for the page's own calls
+    the reason.
+    """
+    if request.path.startswith('/app/assets/'):
+        return None
+    return trixd_client.gate(request, TABLE_CAP, FAILURE)
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def trixd_login():
+    """
+    Log in to trixd as yourself.
+    """
+    return trixd_client.login_page(request, TABLE_CAP)
+
+
+@app.errorhandler(trixd_client.Refused)
+def trixd_refused(refusal):
+    """
+    trixd turned the sign-in down: the person sees why, never an HTTP 500.
+    """
+    return trixd_client.refused(request, TABLE_CAP, refusal, FAILURE)
+
+
+@app.errorhandler(trixd_client.Declined)
+def trixd_declined(declined):
+    """
+    trixd, or Luna behind it, answered a call with an error: the page shows its reason.
+    """
+    return jsonify({FAILURE: str(declined)}), declined.status
+
+
 @app.route('/', methods=['GET'])
 def home():
     """
     This is the main method of application. It will Show Monitor Options.
     """
+    trixd = trixd_client.Trixd()
+    # a refused sign-in shows at once, as the password prompt or trixd's message
+    trixd.token()
     url = Helper().app_url(request)
-    return render_template("index.html", PROMQL_URL=url['PROMQL_URL'], APP_URL=url['APP_URL'], ALERT_URL=url['ALERT_URL'])
+    return trixd_client.show_source(render_template("index.html", PROMQL_URL=url['PROMQL_URL'], APP_URL=url['APP_URL'], ALERT_URL=url['ALERT_URL']), trixd.source)
 
 
 @app.route('/get_nodes/', methods=['GET'])
@@ -132,7 +173,7 @@ def get_nodes(node: str = ""):
         status, hw_response = Rest().get_node_hw(nodes = node, config = "hostnames")
         return jsonify(hw_response), 200 if status is True else 400
 
-    def event_stream():
+    def node_events():
         status, luna_response = Rest().get_luna_nodes()
         if status is not True:
             yield sse_event("error", {"status": False, "message": "Failed to fetch Luna nodes", "response": luna_response})
@@ -163,6 +204,15 @@ def get_nodes(node: str = ""):
             else:
                 yield sse_event("batch_error", {"status": False, "nodes": hostname_chunk, "response": hw_response, "batch_size": len(hostname_chunk), "processed": processed, "total": total, "has_more": processed < total})
         yield sse_event("done", {"status": True, "message": "Completed node hardware streaming", "processed": processed, "total": total, "has_more": False})
+
+    def event_stream():
+        # the answer has started: the stream says why instead of the error handlers
+        try:
+            yield from node_events()
+        except trixd_client.Refused as refusal:
+            yield sse_event("error", {"status": False, "message": trixd_client.reason(refusal)})
+        except trixd_client.Declined as declined:
+            yield sse_event("error", {"status": False, "message": str(declined)})
 
     return Response(
         stream_with_context(event_stream()),

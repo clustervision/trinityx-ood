@@ -57,6 +57,7 @@ from helpers import (
     get_luna_nodes,
     managed_by_ood,
 )
+import trixd_client
 
 
 
@@ -69,7 +70,7 @@ else:
         "error": f"The home directory '{home_dir}' does not exist or lacks read/write permissions."
     }
 
-INI_FILE = '/trinity/local/ondemand/3.0/config/luna.ini'
+TABLE_CAP = 'Slurm'
 LICENSE = '/trinity/local/ondemand/3.0/LICENSE.txt'
 CONFIGS = get_configs()
 SLURM_FILES = get_slurm_files()
@@ -89,13 +90,23 @@ def validate_home_directory():
         return
     if isinstance(TOKEN_FILE, dict):
         raise Exception(TOKEN_FILE["error"])
-    file_check = os.path.isfile(INI_FILE)
-    if file_check is False:
-        raise Exception(f'Luna Configuration File: <strong>{INI_FILE}</strong> Not Found')
-    read_check = os.access(INI_FILE, os.R_OK)
-    if read_check is False:
-        raise Exception(f'Luna Configuration File: <strong>{INI_FILE}</strong> is not readable.')
-    return None
+    return trixd_client.gate(request, TABLE_CAP)
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def trixd_login():
+    """
+    Log in to trixd as yourself.
+    """
+    return trixd_client.login_page(request, TABLE_CAP)
+
+
+@app.errorhandler(trixd_client.Refused)
+def trixd_refused(refusal):
+    """
+    trixd turned the sign-in down: the person sees why, never an HTTP 500.
+    """
+    return trixd_client.refused(request, TABLE_CAP, refusal)
 
 # add a wrapper to all the routes to catch errors
 @app.errorhandler(Exception)
@@ -800,10 +811,13 @@ def index_route():
 
     #if not managed_by_ood():
     #    return render_template("pages/unmanaged.html")
-    return render_template(
+    trixd = trixd_client.Trixd()
+    # a refused sign-in shows at once, as the password prompt or trixd's message
+    trixd.token()
+    return trixd_client.show_source(render_template(
         "pages/index.html",
         messages=[message] if message else [],
-    )
+    ), trixd.source)
 
 
 @app.route("/set_manager")
@@ -1060,6 +1074,10 @@ def import_luna_nodes_route():
     try:
         nodes = get_luna_nodes()
         return jsonify(nodes), 200
+    except trixd_client.Refused:
+        raise
+    except trixd_client.Declined as e:
+        return jsonify({"message": str(e)}), e.status
     except Exception as e:
         return jsonify({"message": str(e)}), 500
 

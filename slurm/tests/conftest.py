@@ -7,7 +7,7 @@ trinityx_config_blocks    — real package (installed from GitLab repo)
 trinityx_config_slurm     — real package (installed from GitLab repo)
 slurmlint                 — stubbed (not available; lint always passes)
 base.config               — stubbed (avoids /trinity/local/… ini file)
-helpers                   — stubbed (avoids live Luna daemon call)
+helpers                   — stubbed (avoids a live trixd call)
 
 If either trinityx package is missing the suite will still run using
 lightweight fallback stubs so CI without the GitLab packages stays green.
@@ -177,7 +177,7 @@ sys.modules['slurmlint.linter'] = _sl_l
 
 
 # ╔══════════════════════════════════════════════════════════════════════╗
-# ║  helpers — stubbed (no live Luna daemon needed)                       ║
+# ║  helpers — stubbed (no live trixd needed)                             ║
 # ╚══════════════════════════════════════════════════════════════════════╝
 
 _helpers = types.ModuleType('helpers')
@@ -213,8 +213,6 @@ def _install_base_config_stub(tmp_dir):
 
     _base     = types.ModuleType('base')
     _bcfg     = types.ModuleType('base.config')
-    _bini     = types.ModuleType('base.ini')
-    _btok     = types.ModuleType('base.token')
 
     _bcfg.MANAGER_NAME       = 'TrinityX'
     _bcfg.MANAGER_NAME_OOD   = 'TrinityX-OOD'
@@ -222,13 +220,12 @@ def _install_base_config_stub(tmp_dir):
         'Boards','SocketsPerBoard','CoresPerSocket','ThreadsPerCore',
         'RealMemory','TmpDisk','CpuBind','Gres','State'
     ]
-    _bcfg.get_configs            = lambda: {'LUNA': {}, 'APP': {}, 'ENV': {}}
+    _bcfg.get_configs            = lambda: {'APP': {}, 'ENV': {}}
     _bcfg.get_slurm_files        = lambda: {k: files[k] for k in ('nodes','partitions','gres')}
     _bcfg.get_slurm_backup_files = lambda: {k: files[k+'_bkp'] for k in ('nodes','partitions','gres')}
 
     _base.config = _bcfg
-    sys.modules.update({'base': _base, 'base.config': _bcfg,
-                        'base.ini': _bini, 'base.token': _btok})
+    sys.modules.update({'base': _base, 'base.config': _bcfg})
     return files
 
 
@@ -266,8 +263,15 @@ def slurm_app(slurm_files):
 
 @pytest.fixture(scope='session')
 def client(slurm_app):
-    """Flask test client — before_request INI check cleared for tests."""
+    """
+    Flask test client — before_request checks cleared, and the page's trixd sign-in stood
+    in for, so no test reaches a trixd running where the tests run.
+    """
+    import unittest.mock as mock
     slurm_app.app.config['TESTING'] = True
     slurm_app.app.before_request_funcs[None] = []
-    with slurm_app.app.test_client() as c:
+    trixd = slurm_app.trixd_client
+    with mock.patch.object(trixd, 'choose', lambda where: trixd.PEERCRED), \
+         mock.patch.object(trixd.Trixd, 'token', lambda self, fresh=False: 'a token'), \
+         slurm_app.app.test_client() as c:
         yield c

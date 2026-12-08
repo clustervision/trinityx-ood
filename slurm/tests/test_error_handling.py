@@ -1,124 +1,105 @@
 """
-test_error_handling.py — TRIX-1883
+test_error_handling.py — TRIX-1883, TRIX-2393
 
 Regression tests for the error paths that used to kill the WSGI worker with
 sys.exit() (surfacing as a bare 'error' in OnDemand) or render a non-existent
 error.html. They must now raise a descriptive Exception so the global
-wrap_errors handler returns {"message": ...}.
+wrap_errors handler returns {"message": ...}. A refused trixd sign-in answers
+its reason with 401, never 500, and an error trixd answers a call with keeps
+trixd's status.
 """
 
-import os
 import importlib.util
-import tempfile
+import os
+import sys
+import types
 
 import pytest
-import requests
-
-
-def _load_real_module(name, relpath):
-    """Load a base.* module straight from disk, bypassing conftest stubs."""
-    path = os.path.join(os.path.dirname(__file__), '..', relpath)
-    spec = importlib.util.spec_from_file_location(name, os.path.abspath(path))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-ini_module = _load_real_module('real_base_ini', 'base/ini.py')
-token_module = _load_real_module('real_base_token', 'base/token.py')
-Ini = ini_module.Ini
-Token = token_module.Token
-
-
-# ── base.ini.Ini.read_ini ────────────────────────────────────────────────
-
-def test_read_ini_missing_file_raises_not_exits():
-    with pytest.raises(Exception) as exc:
-        Ini.read_ini('/nonexistent/luna.ini')
-    assert not isinstance(exc.value, SystemExit)
-    assert 'not found on this machine' in str(exc.value)
-
-
-def test_read_ini_missing_api_section_raises():
-    with tempfile.NamedTemporaryFile('w', suffix='.ini', delete=False) as fh:
-        fh.write('[OTHER]\nfoo = bar\n')
-        path = fh.name
-    try:
-        with pytest.raises(Exception) as exc:
-            Ini.read_ini(path)
-        assert 'API section is not found' in str(exc.value)
-    finally:
-        os.remove(path)
-
-
-def test_read_ini_valid_file_returns_config():
-    with tempfile.NamedTemporaryFile('w', suffix='.ini', delete=False) as fh:
-        fh.write(
-            '[API]\n'
-            'USERNAME = admin\n'
-            'PASSWORD = secret\n'
-            'PROTOCOL = https\n'
-            'ENDPOINT = 10.0.0.1:7050\n'
-            'SECRET_KEY = abc\n'
-            'VERIFY_CERTIFICATE = no\n'
-        )
-        path = fh.name
-    try:
-        config = Ini.read_ini(path)
-        assert config['USERNAME'] == 'admin'
-        assert config['ENDPOINT'] == '10.0.0.1:7050'
-        assert config['VERIFY_CERTIFICATE'] is False
-    finally:
-        os.remove(path)
-
-
-# ── base.token.Token.get_token ───────────────────────────────────────────
-
-class _FakeResponse:
-    def __init__(self, status_code, text):
-        self.status_code = status_code
-        self.text = text
-
-
-def test_get_token_bad_status_raises_not_exits(monkeypatch):
-    monkeypatch.setattr(token_module.session, 'post',
-                        lambda *a, **k: _FakeResponse(401, '{}'))
-    with pytest.raises(Exception) as exc:
-        Token.get_token('u', 'p', 'https', 'host')
-    assert not isinstance(exc.value, SystemExit)
-    assert 'invalid credentials' in str(exc.value)
-
-
-def test_get_token_no_token_in_response_raises(monkeypatch):
-    monkeypatch.setattr(token_module.session, 'post',
-                        lambda *a, **k: _FakeResponse(200, '{"foo": 1}'))
-    with pytest.raises(Exception) as exc:
-        Token.get_token('u', 'p', 'https', 'host')
-    assert 'did not receive a token' in str(exc.value)
-
-
-def test_get_token_connection_error_raises_not_exits(monkeypatch):
-    def _boom(*a, **k):
-        raise requests.exceptions.ConnectionError('no route to host')
-    monkeypatch.setattr(token_module.session, 'post', _boom)
-    with pytest.raises(Exception) as exc:
-        Token.get_token('u', 'p', 'https', 'host')
-    assert not isinstance(exc.value, SystemExit)
-    assert 'trouble getting my token' in str(exc.value)
 
 
 # ── app.validate_home_directory (before_request) ─────────────────────────
 
-def test_before_request_missing_ini_raises(slurm_app, monkeypatch):
-    # the slurm_app fixture mocks os.path.isfile to True for its whole lifetime;
-    # force the missing-file branch for this check.
-    monkeypatch.setattr(os.path, 'isfile', lambda p: False)
+def test_before_request_asks_for_a_login_without_a_trixd_source(slurm_app, monkeypatch):
+    # TRIX-2393: no peercred socket and no readable trixd ini: the password prompt
+    monkeypatch.setattr(slurm_app.trixd_client, 'choose',
+                        lambda where: slurm_app.trixd_client.LOGIN)
     slurm_app.TOKEN_FILE = '/tmp/.luna-token.dat'
-    slurm_app.INI_FILE = '/nonexistent/luna.ini'
+    with slurm_app.app.test_request_context('/json/configuration/nodes',
+                                            headers={'Accept': 'application/json'}):
+        response, status = slurm_app.validate_home_directory()
+    assert status == 401
+    assert response.get_json()['message'].startswith('You are not logged in to trixd: no peercred socket at ')
+
+
+def test_before_request_passes_with_a_trixd_source(slurm_app, monkeypatch):
+    monkeypatch.setattr(slurm_app.trixd_client, 'choose',
+                        lambda where: slurm_app.trixd_client.PEERCRED)
+    slurm_app.TOKEN_FILE = '/tmp/.luna-token.dat'
     with slurm_app.app.test_request_context('/json/configuration/nodes'):
-        with pytest.raises(Exception) as exc:
-            slurm_app.validate_home_directory()
-    assert 'Not Found' in str(exc.value)
+        assert slurm_app.validate_home_directory() is None
+
+
+def _refuse(slurm_app, monkeypatch, reason):
+    def token(self, fresh=False):
+        raise slurm_app.trixd_client.Refused(reason)
+    monkeypatch.setattr(slurm_app.trixd_client, 'choose',
+                        lambda where: slurm_app.trixd_client.CONFIG)
+    monkeypatch.setattr(slurm_app.trixd_client.Trixd, 'token', token)
+
+
+def test_a_refused_sign_in_on_the_page_answers_its_reason(slurm_app, monkeypatch):
+    _refuse(slurm_app, monkeypatch, 'the account trixd is disabled')
+    with slurm_app.app.test_client() as client:
+        answer = client.get('/', headers={'Accept': 'text/html'})
+    assert answer.status_code == 401
+    assert b'the account trixd is disabled' in answer.data
+
+
+def test_a_refused_sign_in_on_a_call_answers_its_reason_not_500(slurm_app, monkeypatch):
+    def refused():
+        raise slurm_app.trixd_client.Refused('the account trixd is disabled')
+    # an account is there, so the gate passes and the refusal comes from the call itself
+    monkeypatch.setattr(slurm_app.trixd_client, 'choose',
+                        lambda where: slurm_app.trixd_client.CONFIG)
+    monkeypatch.setattr(slurm_app, 'get_luna_nodes', refused)
+    with slurm_app.app.test_client() as client:
+        answer = client.get('/json/luna/nodes', headers={'Accept': 'application/json'})
+    assert answer.status_code == 401
+    said = answer.get_json()['message']
+    assert said.startswith('the account trixd is disabled. Tried: trixd address ')
+    assert 'peercred socket ' in said
+
+
+def _helpers_as_shipped(slurm_app, monkeypatch):
+    """helpers.py itself; the conftest stands in for it because of its parsers."""
+    for name, parser in (('trinityx_config_manager', None), ('trinityx_config_manager.parsers', None),
+                         ('trinityx_config_manager.parsers.ood_slurm_partitions', 'OODSlurmPartitionsConfigParser'),
+                         ('trinityx_config_manager.parsers.ood_slurm_nodes', 'OODSlurmNodesConfigParser')):
+        module = types.ModuleType(name)
+        if parser:
+            setattr(module, parser, object)
+        monkeypatch.setitem(sys.modules, name, module)
+    spec = importlib.util.spec_from_file_location(
+        'helpers_as_shipped', os.path.join(os.path.dirname(slurm_app.__file__), 'helpers.py'))
+    helpers = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helpers)
+    return helpers
+
+
+def test_an_error_trixd_answers_the_node_list_with_keeps_its_status_not_500(slurm_app, monkeypatch):
+    class Answer:
+        status_code = 403
+        text = '{"message": "this needs reader; you hold none"}'
+    monkeypatch.setattr(slurm_app.trixd_client, 'choose',
+                        lambda where: slurm_app.trixd_client.CONFIG)
+    monkeypatch.setattr(slurm_app.trixd_client.Trixd, 'call',
+                        lambda self, method, path, body=None: Answer())
+    monkeypatch.setattr(slurm_app, 'get_luna_nodes',
+                        _helpers_as_shipped(slurm_app, monkeypatch).get_luna_nodes)
+    with slurm_app.app.test_client() as client:
+        answer = client.get('/json/luna/nodes', headers={'Accept': 'application/json'})
+    assert answer.status_code == 403
+    assert 'this needs reader; you hold none' in answer.get_json()['message']
 
 
 def test_before_request_bad_home_raises(slurm_app):
