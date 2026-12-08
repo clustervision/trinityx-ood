@@ -74,3 +74,18 @@ app-state-check:
         echo "APP_STATE = False is development mode; set it back to True before merging." >&2
         exit 1
       fi
+
+# The unit tests: once over every app (tests/), then each app's own, each in a process of
+# its own because the apps' modules share names. In .pre, so a failure stops the build.
+# nodeboot's own tests need luna2-cli, which this image has not: they skip here.
+pytest:
+  stage: .pre
+  image: python:3.10-slim
+  script:
+    - pip install --quiet pytest flask flask-cors requests pyjwt toml nested_lookup python-hostlist
+    - python -m pytest -q -p no:cacheprovider tests
+    - |
+      for app in infiniband nodeboot slurm; do
+        echo "== $app"
+        (cd "$app" && python -m pytest -q -p no:cacheprovider tests) || exit 1
+      done
