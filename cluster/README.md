@@ -67,7 +67,7 @@ https://vmware-controller1.cluster:7755/api/v1
 
 ## 3. Configuration
 
-The backend reads Luna daemon API settings from the Luna configuration file defined by `INI_FILE`.
+The backend reads Luna daemon API settings from the signed-in person's own `~/.luna/luna.ini` when they have one, otherwise from the Luna configuration file defined by `INI_FILE`. With neither readable it shows a login form. The repository README describes the order.
 
 The expected configuration section is:
 
@@ -84,8 +84,7 @@ The backend also uses a `TOKEN_FILE` to cache the JWT token received from the Lu
 
 Before processing requests, the backend validates that:
 
-- the Luna configuration file exists;
-- the Luna configuration file is readable;
+- the person's own login or the Luna configuration file is readable; with neither, a page gets the login form and an API call a 401 with the reason;
 - the token file path is valid.
 
 If this validation fails, the backend returns the Open OnDemand `error.html` template rather than a JSON API response.

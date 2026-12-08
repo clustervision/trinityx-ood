@@ -32,6 +32,7 @@ import sys
 from flask import Flask, jsonify, request, render_template
 from rest import Rest
 from constant import LICENSE, INI_FILE, TOKEN_FILE, APP_STATE
+import credentials
 from helper import Helper
 from log import Log
 
@@ -59,13 +60,28 @@ def validate_home_directory():
         return None
     if isinstance(TOKEN_FILE, dict):
         return render_template("error.html", table=TABLE_CAP, data="", error=TOKEN_FILE["error"])
-    file_check = os.path.isfile(INI_FILE)
-    if file_check is False:
-        return render_template("error.html", table=TABLE_CAP, data="", error=f'Luna Configuration File: <strong>{INI_FILE}</strong> Not Found')
-    read_check = os.access(INI_FILE, os.R_OK)
-    if read_check is False:
-        return render_template("error.html", table=TABLE_CAP, data="", error=f'Luna Configuration File: <strong>{INI_FILE}</strong> is not readable.')
+    if request.endpoint == 'luna_login':
+        return None
+    if credentials.choose(INI_FILE, TOKEN_FILE)[0] == credentials.LOGIN:
+        return credentials.refused(request, TABLE_CAP, INI_FILE,
+                                   credentials.Refused(credentials.NOT_LOGGED_IN))
     return None
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def luna_login():
+    """
+    Log in to Luna as yourself, as luna access login does.
+    """
+    return credentials.login_page(request, TABLE_CAP, INI_FILE)
+
+
+@app.errorhandler(credentials.Refused)
+def luna_refused(refusal):
+    """
+    Luna turned the sign-in down: the person sees why, never an HTTP 500.
+    """
+    return credentials.refused(request, TABLE_CAP, INI_FILE, refusal)
 
 
 @app.errorhandler(404)
@@ -84,8 +100,11 @@ def page_not_found(e):
 
 @app.route('/', methods=['GET'])
 def home():
-    url = Rest().app_url(request)
-    return render_template("index.html", APP_URL=url["APP_URL"])
+    luna = Rest()
+    # a refused sign-in shows at once, as the login form or Luna's message
+    luna.get_token()
+    url = luna.app_url(request)
+    return credentials.show_source(render_template("index.html", APP_URL=url["APP_URL"]), luna.source)
 
 
 def _status_node_list():

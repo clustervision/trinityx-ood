@@ -4,6 +4,7 @@ import sys
 from flask import Flask, jsonify, render_template, request
 from flask_cors import CORS
 from constant import APP_STATE, INI_FILE, LICENSE, TOKEN_FILE
+import credentials
 from log import Log
 from rest import Rest
 
@@ -31,11 +32,28 @@ def validate_home_directory():
         return None
     if isinstance(TOKEN_FILE, dict):
         return render_template("error.html", table="Secrets", data="", error=TOKEN_FILE["error"])
-    if not os.path.isfile(INI_FILE):
-        return render_template("error.html", table="Secrets", data="", error=f"Luna Configuration File: <strong>{INI_FILE}</strong> Not Found")
-    if not os.access(INI_FILE, os.R_OK):
-        return render_template("error.html", table="Secrets", data="", error=f"Luna Configuration File: <strong>{INI_FILE}</strong> is not readable.")
+    if request.endpoint == 'luna_login':
+        return None
+    if credentials.choose(INI_FILE, TOKEN_FILE)[0] == credentials.LOGIN:
+        return credentials.refused(request, "Secrets", INI_FILE,
+                                   credentials.Refused(credentials.NOT_LOGGED_IN))
     return None
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def luna_login():
+    """
+    Log in to Luna as yourself, as luna access login does.
+    """
+    return credentials.login_page(request, "Secrets", INI_FILE)
+
+
+@app.errorhandler(credentials.Refused)
+def luna_refused(refusal):
+    """
+    Luna turned the sign-in down: the person sees why, never an HTTP 500.
+    """
+    return credentials.refused(request, "Secrets", INI_FILE, refusal)
 
 
 @app.errorhandler(404)
@@ -68,7 +86,10 @@ def _secret_payload(entity, owner, secret, path, content):
 
 @app.route("/", methods=["GET"])
 def home():
-    return render_template("index.html", APP_URL=request.base_url.rstrip("/"))
+    luna = Rest()
+    # a refused sign-in shows at once, as the login form or Luna's message
+    luna.get_token()
+    return credentials.show_source(render_template("index.html", APP_URL=request.base_url.rstrip("/")), luna.source)
 
 
 @app.route(f"/api/{API_VERSION}/routes", methods=["GET"])

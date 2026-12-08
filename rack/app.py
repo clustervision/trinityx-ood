@@ -39,7 +39,8 @@ from flask import Flask, render_template, request, jsonify, Response, stream_wit
 import urllib3
 from flask_cors import CORS
 from rest import Rest
-from constant import LICENSE, TOKEN_FILE, APP_STATE
+from constant import LICENSE, INI_FILE, TOKEN_FILE, APP_STATE
+import credentials
 from log import Log
 from helper import Helper
 
@@ -47,6 +48,7 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 LOGGER = Log.init_log('INFO')
 app = Flask(__name__, static_folder="app/assets", static_url_path="/app/assets", template_folder="app")
+TABLE_CAP = 'Rack'
 
 if APP_STATE is False: # FOR Development Only
     CORS(app, resources = {r"/get_nodes/*":         {"origins": "http://localhost:5173"}} )
@@ -75,7 +77,28 @@ def validate_home_directory():
     if "does not exist" in TOKEN_FILE:
         response = {"status": False, "message": TOKEN_FILE}
         return response
+    if request.endpoint == 'luna_login':
+        return None
+    if credentials.choose(INI_FILE, TOKEN_FILE)[0] == credentials.LOGIN:
+        return credentials.refused(request, TABLE_CAP, INI_FILE,
+                                   credentials.Refused(credentials.NOT_LOGGED_IN))
     return None
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def luna_login():
+    """
+    Log in to Luna as yourself, as luna access login does.
+    """
+    return credentials.login_page(request, TABLE_CAP, INI_FILE)
+
+
+@app.errorhandler(credentials.Refused)
+def luna_refused(refusal):
+    """
+    Luna turned the sign-in down: the person sees why, never an HTTP 500.
+    """
+    return credentials.refused(request, TABLE_CAP, INI_FILE, refusal)
 
 
 @app.route('/', methods=['GET'])
@@ -83,12 +106,15 @@ def home():
     """
     This is the main method of application. It will Show Monitor Options.
     """
+    luna = Rest()
+    # a refused sign-in shows at once, as the login form or Luna's message
+    luna.get_token()
     url = Helper().app_url(request)
-    return render_template(
+    return credentials.show_source(render_template(
         "index.html",
         PROMETHEUS_URL  = url['PROMETHEUS_URL'],
         APP_URL         = url['APP_URL']
-    )
+    ), luna.source)
 
 
 @app.route('/device_pool', methods=['GET'])
