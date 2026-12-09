@@ -27,7 +27,7 @@ One file is chosen. When Luna refuses its account, the app shows Luna's message 
 The code is `credentials.py`, the same file in every Luna app; the paths it uses are in each app's `constant.py`. The tests in `tests/` fail when the copies of `credentials.py` differ.
 
 ## Which trixd account a trixd app uses
-The slurm and alertx apps talk to trixd only. Luna data reaches them through trixd's forward, `/api/v1/luna/...`, never from Luna itself. They pick the account in this order:
+The users, slurm and alertx apps talk to trixd only. Luna data reaches them through trixd's forward, `/api/v1/luna/...`, never from Luna itself. They pick the account in this order:
 
 1. The signed-in person, through trixd's peercred socket, when it listens on the controller. trixd reads who connects from the connection, so no password is sent and no ini is needed. Its token is cached in `~/.trixd/token.peercred`.
 2. Otherwise the person's own trixd login, `~/.trixd/trixd.ini`, with its token in `~/.trixd/token`. It holds the address and the name, never the password. trixd does not renew a token yet, so when it expires the app asks the person to log in again.
@@ -38,7 +38,17 @@ trixd's address comes from `[API] ENDPOINT`, `PROTOCOL` and `VERIFY_CERTIFICATE`
 
 One source is chosen; a refusal does not fall through to the next. A call trixd answers with 401 drops the cached token, starts the order again at peercred, signs in once and is resent, unless the 401 is Luna asking for the person's own Luna sign-in. A refused sign-in answers 401 with trixd's message, never 500. A trixd that does not answer, or answers 503 because it cannot sign anybody in at that moment, is not a refusal: the app answers 503, and the page offers to try again where trixd itself answered 503. Once signed in, an error trixd answers a call with, as when the person's role does not allow it, reaches the browser with trixd's status and message. Each page names the account it uses.
 
-The code is `trixd_client.py`, the same file in both apps; the paths it uses are in each app's `constant.py`. The tests in `tests/` fail when the copies differ.
+The code is `trixd_client.py`, the same file in each of the three apps; the paths it uses are in each app's `constant.py`. The tests in `tests/` fail when the copies differ.
+
+## Users and groups
+The users app manages the cluster directory and trixd's roles through trixd, as the account above, so trixd decides what the person may do. Managing users takes the role manager, which members of the admin group hold.
+
+- The list shows the role trixd applies: the higher of the user's own role and the role their groups give. Where the two differ, it shows the user's own role beside it. The form changes the user's own role and says so when trixd applies a higher one. From a trixd that does not say which role it applies, the list shows the user's own role and marks it as such.
+- A password is shown as `configured` or `unset`, never as its hash.
+- Creating a name that is taken is refused, and an update never creates a name that is gone.
+- A name that would read as another path in a daemon's address (it holds `/`, `?`, `#` or `%`, or is `.` or `..`) is refused before anything is asked.
+- A deleted user leaves the directory first, then trixd's roles.
+- When a later step fails, the message says which steps were done.
 
 ## Packaging
 CI builds one pip package that holds every app's backend together with its built frontend:
