@@ -15,6 +15,21 @@ function renderDeleteUserButton(cell, formatterParams) {
 function renderUserButtons(cell, formatterParams) {
     return renderUpdateUserButton(cell, formatterParams) + " " + renderDeleteUserButton(cell, formatterParams)
 }
+function renderRole(cell, formatterParams) {
+    // the role trixd applies; the role stored for the user, which the form changes, when it is lower
+    var user = cell.getData();
+    var shown = $('<span>').text(user.effective || user.role || '');
+    var note = '';
+    if (!user.effective) {
+        note = '(stored; this trixd does not say which role it applies)';
+    } else if (user.role && user.role !== user.effective) {
+        note = '(own: ' + user.role + ', the rest by group)';
+    }
+    if (note) {
+        shown.append(' ').append($('<span class="text-muted">').text(note));
+    }
+    return shown.html();
+}
 
 function renderNewGroupButton(cell, formatterParams) {
     return "<button class='btn btn-primary' onclick='handle_new_button(\"groups\")'>Add new Group</button>"
@@ -128,6 +143,7 @@ function handleSubmitButton(target, name, mode) {
         $('#modal-form select.form-entry option:selected').each(function () {
             formdata['memberOf'].push($(this).val());
         })
+        formdata['role'] = $('#role-select').val();
     }
 
     if (mode == 'update') {
@@ -148,6 +164,8 @@ function handleSubmitButton(target, name, mode) {
         error: function (request) {
             message = JSON.parse(request.responseText).message
             displayAlert('danger', message);
+            // the tables show what a change that stopped halfway did, or that the name is gone
+            refreshTables();
         }
     });
     return false;
@@ -170,7 +188,8 @@ window.onload = function () {
             { title: "Home", field: "homeDirectory", sorter: "string", responsive: 1},
             { title: "Shell", field: "loginShell", sorter: "string", responsive: 1},
             { title: "Groups", field: "memberOf", sorter: "string", responsive: 1},
-            { title: "Password", field: "userPassword", sorter: "string", responsive: 1},
+            { title: "Password", field: "passwordState", sorter: "string", responsive: 1},
+            { title: "trixd role", field: "effective", sorter: "string", formatter: renderRole, responsive: 1},
             { title: "Common Name", field: "cn", sorter: "string", responsive: 1},
             { title: "Given Name", field: "givenName", sorter: "string", responsive: 1},
             { title: "Surname", field: "sn", sorter: "string", responsive: 1},

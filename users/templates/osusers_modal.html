@@ -33,6 +33,20 @@
       {% endfor %}
     </ul>
     {% endif %}
+    {% elif field == 'role' %}
+    <select id="role-select" class="form-control" {{ 'disabled' if (mode=='show') }}>
+      {% for role in roles %}
+      <option value="{{role}}" {{'selected' if role == (item['role'] or roles[0])}}>{{role}}</option>
+      {% endfor %}
+      {# a role trixd stores that this form does not offer stays as it is unless another is chosen #}
+      {% if item['role'] and item['role'] not in roles %}
+      <option value="{{item['role']}}" selected>{{item['role']}}</option>
+      {% endif %}
+    </select>
+    {% if item['effective'] and item['effective'] != item['role'] %}
+    <small class="form-text text-muted">trixd applies {{item['effective']}}, the rest by group. This sets the user's own role.</small>
+    {% endif %}
+  </div>
     {% else %}
 
     <input 
@@ -41,7 +55,7 @@
       id="{{field}}"
       value="{% if field in ['userPassword'] %}{{''}}{% else %}{{item[field] or ''}}{% endif %}"
       aria-describedby="{{field}}Help" 
-      placeholder="{{ 'Enter ' + field if mode in ['create', 'update'] else ''}}"
+      placeholder="{% if field == 'userPassword' and item['passwordState'] %}Password is {{item['passwordState']}}; enter a new one to change it{% else %}{{ 'Enter ' + field if mode in ['create', 'update'] else ''}}{% endif %}"
       {{ 'disabled' if (mode=='show') }} 
       {{ 'disabled' if (mode=='update') and ((target=='user' and field=='uid') or (target=='group' and field=='gid')) }}
       {{ 'disabled' if (mode=='update') and field in ['shadowLastChange', 'uidNumber' , 'gidNumber' ] }}>
