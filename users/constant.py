@@ -40,3 +40,13 @@ TRIXD_TIMEOUT = 10
 
 # The roles a trixd manager gives, lowest first.
 TRIXD_ROLES = ('none', 'reader', 'operator', 'manager')
+
+# Luna's own rights, through trixd's route to Luna: the roles a usergroup member holds,
+# highest first, and the objects whose owners, usergroups and access the app sets.
+LUNA_ROLES = ('admin', 'manager', 'operator', 'reader')
+LUNA_OBJECTS = ('node', 'group', 'cluster')
+# The sources Luna resolves directory people through. A Luna user made before a first
+# sign-in must carry the source Luna would give it, or Luna refuses the sign-in.
+LUNA_DIRECTORY_SOURCES = ('pam', 'ldap')
+# What Luna shows as the owner of an object nobody owns.
+LUNA_NO_OWNER = 'rootus'

@@ -1,9 +1,9 @@
 """
-test_app.py — TRIX-2391
+test_app.py — TRIX-2391, TRIX-2397
 
-The users app's own routes with trixd behind it stood in for: what reaches the browser,
-what the forms offer, what a submitted form turns into, and what a person sees when trixd
-will not take their sign-in or answers a call with an error.
+The users app's own routes with trixd and Luna behind it stood in for: what reaches the
+browser, what the forms offer, what a submitted form turns into and in which order, and
+what a person sees when trixd will not take their sign-in or answers a call with an error.
 """
 
 import pytest
@@ -13,7 +13,8 @@ pytest.importorskip('toml')
 import trixd_client
 from trixd_requests import TrixdRequestHandler
 
-from tests.test_trixd_requests import Answer, Trixd
+from tests.test_luna_access import stand_in_luna
+from tests.test_trixd_requests import Answer
 
 NOWHERE = {'endpoint': 'localhost:7071', 'protocol': 'http', 'verify': False,
            'socket': '/run/trixd/peercred.sock', 'file': None}
@@ -23,11 +24,13 @@ TRIED = ('. Tried: trixd address http://localhost:7071 (the default, as no trixd
 
 
 @pytest.fixture
-def trixd(monkeypatch):
-    stand_in = Trixd()
-    monkeypatch.setattr(TrixdRequestHandler, 'call', lambda self, method, path, body=None:
-                        stand_in.call(method, path, body))
-    return stand_in
+def luna(monkeypatch):
+    return stand_in_luna(monkeypatch)
+
+
+@pytest.fixture
+def trixd(luna):
+    return luna.trixd
 
 
 @pytest.fixture
@@ -45,6 +48,20 @@ def client(trixd, source):
     import app
     app.app.config['TESTING'] = True
     return app.app.test_client()
+
+
+@pytest.fixture
+def order(luna, monkeypatch):
+    """Every change sent to trixd or to Luna behind it, in the order it was sent."""
+    sent = []
+    stand_in = TrixdRequestHandler.call
+
+    def call(self, method, path, body=None):
+        if method != 'GET' or path.rsplit('/', 1)[-1] in ('_delete', '_remove'):
+            sent.append((method, path))
+        return stand_in(self, method, path, body)
+    monkeypatch.setattr(TrixdRequestHandler, 'call', call)
+    return sent
 
 
 # ── users and groups, TRIX-2391 ─────────────────────────────────────────
@@ -125,50 +142,126 @@ def test_a_refused_change_of_the_role_alone_does_not_say_the_user_was_changed(cl
     assert trixd.writes == [('PUT', 'identity/users/carol', {'role': 'manager'})]
 
 
-def test_an_update_of_a_user_that_is_gone_creates_nothing(client, trixd):
+def test_an_update_of_a_user_that_is_gone_creates_nothing(client, trixd, luna):
     answer = client.post('/action/users/ghost/_update', json={'uid': 'ghost', 'loginShell': '/bin/zsh'})
     assert answer.status_code == 404
     assert 'ghost' not in trixd.users
-    assert trixd.writes == []
+    assert trixd.writes == [] and luna.writes == []
 
 
-def test_creating_a_name_that_is_taken_changes_nothing(client, trixd):
+def test_creating_a_name_that_is_taken_changes_nothing(client, trixd, luna):
     answer = client.post('/action/users/_create', json={'uid': 'carol', 'loginShell': '/bin/zsh'})
     assert answer.status_code == 400
     assert 'user carol already exists' in answer.get_json()['message']
     assert trixd.users['carol']['loginShell'] == '/bin/bash'
+    assert luna.writes == []
 
 
-def test_deleting_from_the_app_removes_the_user_and_the_role(client, trixd):
-    assert client.post('/action/users/carol/_delete').status_code == 200
-    assert 'carol' not in trixd.users and 'carol' not in trixd.roles
+# ── Luna's rights, TRIX-2397 ────────────────────────────────────────────
 
-
-def test_the_page_says_which_trixd_account_it_uses(client):
+def test_the_page_has_the_luna_tabs_and_says_which_trixd_account_it_uses(client):
     page = client.get('/', headers=HTML).get_data(as_text=True)
+    assert 'id="usergroups-tab"' in page and 'id="access-tab"' in page
     assert "trixd: your own account, through trixd&#39;s peercred socket" in page
 
 
-# ── an error trixd answers a call with ──────────────────────────────────
-
-def test_what_trixd_refuses_reaches_the_browser_under_its_own_status_never_a_500(client, monkeypatch):
-    monkeypatch.setattr(TrixdRequestHandler, 'call', lambda self, method, path, body=None:
-                        Answer(403, {'message': 'this needs reader; you hold none'}))
-    for route in ('/users', '/groups', '/modal/users/update/carol'):
-        answer = client.get(route)
-        assert answer.status_code == 403, route
-        assert 'this needs reader; you hold none' in answer.get_json()['message'], route
+def test_a_new_person_goes_into_the_directory_and_then_into_luna(client, luna, order):
+    answer = client.post('/action/users/_create', json={'uid': 'dave', 'loginShell': '/bin/bash'})
+    assert answer.status_code == 200
+    assert order == [('POST', 'directory/users'), ('POST', 'luna/config/user/dave')]
+    assert luna.users['dave'] == {'source': 'pam'}
 
 
-def test_a_role_trixd_refuses_after_the_create_answers_its_status(client, trixd):
-    trixd.refuse_roles = 'this needs manager; you hold operator'
-    answer = client.post('/action/users/_create', json={'uid': 'dave', 'role': 'reader'})
+def test_when_luna_refuses_a_new_person_the_message_says_they_were_created(client, luna):
+    luna.refuse = 'user is not permitted: that is for rootus and admin users'
+    answer = client.post('/action/users/_create', json={'uid': 'dave'})
     assert answer.status_code == 403
-    assert answer.get_json()['message'].startswith('User dave was created, but the role reader was not given')
-    assert 'dave' in trixd.users
+    message = answer.get_json()['message']
+    assert message.startswith('User dave was created, but dave is not a Luna user yet')
+    assert 'that is for rootus and admin users' in message
+    assert 'dave' in luna.trixd.users
 
 
-def test_a_role_that_could_not_be_removed_says_the_user_left_the_directory(client, trixd, monkeypatch):
+def test_signed_in_as_a_luna_user_of_its_own_a_new_person_is_created_and_luna_makes_them_later(client, luna):
+    luna.source = 'local'
+    answer = client.post('/action/users/_create', json={'uid': 'dave'})
+    assert answer.status_code == 200
+    said = answer.get_json()
+    assert said['warning'] is True
+    assert said['message'].startswith('User dave was created. dave is not a Luna user yet: Luna resolves you '
+                                      'through local, not the directory')
+    assert 'dave' in luna.trixd.users and luna.writes == []
+
+
+def test_a_luna_step_trixd_gives_no_answer_to_is_a_503_that_says_the_person_was_created(client, luna, monkeypatch):
+    def lost(method, path, body):
+        raise trixd_client.Unanswered('trixd did not answer: connection refused')
+    monkeypatch.setattr(luna, 'answer', lost)
+    answer = client.post('/action/users/_create', json={'uid': 'dave'})
+    assert answer.status_code == 503
+    assert answer.get_json()['message'] == ('User dave was created, but dave is not a Luna user yet: '
+                                            'trixd did not answer: connection refused' + TRIED)
+    assert 'dave' in luna.trixd.users
+
+
+def test_a_deleted_person_leaves_the_directory_and_then_luna(client, luna, order):
+    answer = client.post('/action/users/carol/_delete')
+    assert answer.status_code == 200
+    assert answer.get_json() == {'message': 'users carol deleted successfully'}
+    assert order == [('DELETE', 'directory/users/carol'), ('DELETE', 'identity/users/carol'),
+                     ('GET', 'luna/config/user/carol/_delete')]
+    assert 'carol' not in luna.users and 'carol' not in luna.trixd.users
+
+
+def test_when_luna_refuses_the_delete_still_succeeds_and_says_luna_has_the_user(client, luna):
+    luna.refuse = 'user is not permitted: that is for rootus and admin users'
+    answer = client.post('/action/users/carol/_delete')
+    assert answer.status_code == 200
+    said = answer.get_json()
+    assert said['warning'] is True
+    assert said['message'] == ('User carol was deleted. Luna still has user carol: user is not permitted: '
+                               'that is for rootus and admin users, received status code 403')
+    assert 'carol' not in luna.trixd.users and 'carol' in luna.users
+
+
+def test_a_local_luna_user_stays_when_the_person_is_deleted(client, luna, order):
+    luna.users['carol'] = {'source': 'local'}
+    answer = client.post('/action/users/carol/_delete')
+    assert answer.status_code == 200
+    assert 'Luna still has user carol: its source is local' in answer.get_json()['message']
+    assert ('GET', 'luna/config/user/carol/_delete') not in order
+    assert 'carol' in luna.users and 'carol' not in luna.trixd.users
+
+
+def test_without_a_route_to_luna_the_delete_says_luna_was_not_asked(client, luna):
+    luna.no_route = True
+    answer = client.post('/action/users/carol/_delete')
+    assert answer.status_code == 200
+    assert answer.get_json()['message'] == (
+        'User carol was deleted. Luna may still have user carol: trixd answered 404 on its route '
+        'to Luna, so Luna was not asked')
+    assert 'carol' not in luna.trixd.users
+
+
+def test_a_sign_in_lost_before_luna_does_not_hide_that_the_person_is_gone(client, luna, monkeypatch):
+    def lost(method, path, body):
+        raise trixd_client.Unanswered('trixd did not answer')
+    monkeypatch.setattr(luna, 'answer', lost)
+    answer = client.post('/action/users/carol/_delete')
+    assert answer.status_code == 200
+    assert answer.get_json()['message'] == (
+        'User carol was deleted. Luna may still have user carol: Luna was not asked, trixd did not answer' + TRIED)
+    assert 'carol' not in luna.trixd.users
+
+
+def test_a_person_luna_never_knew_is_deleted_without_a_remark(client, luna, order):
+    luna.trixd.users['dave'] = {'uid': 'dave'}
+    answer = client.post('/action/users/dave/_delete')
+    assert answer.get_json() == {'message': 'users dave deleted successfully'}
+    assert ('GET', 'luna/config/user/dave/_delete') not in order
+
+
+def test_luna_is_still_asked_when_the_role_could_not_be_removed(client, trixd, luna, monkeypatch):
     call = trixd.call
     monkeypatch.setattr(trixd, 'call', lambda method, path, body=None:
                         Answer(403, {'message': 'this needs manager; you hold operator'})
@@ -176,6 +269,40 @@ def test_a_role_that_could_not_be_removed_says_the_user_left_the_directory(clien
     answer = client.post('/action/users/carol/_delete')
     assert answer.status_code == 403
     assert answer.get_json()['message'].startswith('User carol was deleted from the directory, but its trixd role')
+    assert 'carol' not in luna.users
+
+
+def test_the_usergroups_tab_lists_members_with_their_roles(client):
+    assert client.get('/usergroups').get_json() == [
+        {'name': 'physics', 'comment': None, 'hardware': False, 'members': {'carol': 'reader'}}]
+
+
+def test_the_usergroup_form_shows_members_and_offers_everyone_else(client, luna):
+    luna.trixd.users['dave'] = {'uid': 'dave'}
+    page = client.get('/luna/modal/usergroups/update/physics').get_data(as_text=True)
+    assert '<tr data-user="carol">' in page
+    assert '<option value="reader" selected>' in page
+    assert '<option value="dave">dave</option>' in page
+    assert '<option value="carol">carol</option>' not in page
+
+
+def test_a_submitted_usergroup_form_creates_it(client, luna):
+    answer = client.post('/luna/action/usergroups/_create', json={
+        'name': 'chemistry', 'comment': '', 'hardware': False, 'members': {'carol': 'admin'}})
+    assert answer.status_code == 200
+    assert luna.usergroups['chemistry']['members'] == {'carol': 'admin'}
+    assert luna.writes[0] == ('POST', 'luna/config/usergroup/chemistry',
+                              {'config': {'usergroup': {'chemistry': {'comment': None, 'hardware': False}}}})
+
+
+def test_the_access_tab_reads_one_kind_and_one_page_at_a_time(client, luna):
+    luna.objects['node'].update({name: {'owners': 'rootus', 'usergroups': '', 'access': 'rwxrwx---'}
+                                 for name in ('node002', 'node003')})
+    assert client.get('/access/node?page=2&size=2').get_json() == {'last_page': 2, 'data': [
+        {'kind': 'node', 'name': 'node003', 'owners': 'rootus', 'usergroups': '', 'access': 'rwxrwx---'}]}
+    named = client.get('/access/node?page=1&size=20&filter[0][field]=name&filter[0][type]=like&filter[0][value]=e002')
+    assert [row['name'] for row in named.get_json()['data']] == ['node002']
+    assert [row['name'] for row in client.get('/access/cluster').get_json()['data']] == ['mycluster']
 
 
 def test_a_request_the_app_itself_turns_down_is_a_bad_request_never_a_500(client):
@@ -205,6 +332,112 @@ def test_a_name_that_would_read_as_another_path_is_a_bad_request_and_nothing_is_
         assert answer.status_code == 400, route
         assert 'should be a valid name' in answer.get_json()['message'], route
     assert trixd.writes == []
+
+
+def test_the_luna_tabs_turn_such_a_name_down_too(client, luna):
+    for route in ('/luna/modal/holds/users/carol%3Fx', '/luna/modal/access/node/%2e%2e'):
+        assert client.get(route).status_code == 400, route
+    for route, sent in (('/luna/action/usergroups/_create', {'name': 'a/b', 'members': {}}),
+                        ('/luna/action/usergroups/_delete', {}),
+                        ('/luna/action/usergroups/physics/_update', {'members': {'carol/_delete': 'reader'}}),
+                        ('/luna/action/access/node/node001/_update', {'owners': ['carol/_delete']})):
+        answer = client.post(route, json=sent)
+        assert answer.status_code == 400, route
+    assert luna.writes == [] and 'carol' in luna.users
+
+
+def test_what_the_luna_tabs_turn_down_themselves_is_a_bad_request_too(client):
+    for route, said in (('/access/osimage', 'Invalid kind osimage'),
+                        ('/luna/modal/usergroups/rename/physics', 'Invalid mode rename'),
+                        ('/luna/modal/holds/nodes/node001', 'Invalid target nodes')):
+        answer = client.get(route)
+        assert answer.status_code == 400, route
+        assert said in answer.get_json()['message'], route
+    taken = client.post('/luna/action/usergroups/_create', json={'name': 'physics', 'members': {}})
+    assert taken.status_code == 400
+    assert 'Usergroup physics already exists' in taken.get_json()['message']
+
+
+def test_the_access_form_ticks_what_the_object_allows(client):
+    page = client.get('/luna/modal/access/cluster/mycluster').get_data(as_text=True)
+    ticked = [line for line in page.splitlines() if 'checked' in line]
+    assert len(ticked) == 4  # rw- r-- r--
+    assert '<option value="carol" >carol</option>' in page
+
+
+def test_an_owner_who_is_no_luna_admin_gets_the_form_with_what_is_set_and_their_own(client, luna):
+    luna.admin, luna.member_of = False, {'chemistry': 'admin'}
+    page = client.get('/luna/modal/access/node/node001').get_data(as_text=True)
+    assert 'Luna does not show you all its users and usergroups' in page
+    assert '<option value="admin" >admin</option>' in page
+    assert '<option value="physics" selected>physics</option>' in page
+    assert '<option value="chemistry" >chemistry</option>' in page
+    assert len([line for line in page.splitlines() if 'checked' in line]) == 6  # rwx rwx ---
+
+
+def test_an_edit_of_a_usergroup_that_is_gone_is_a_404_and_does_not_create_it(client, luna):
+    answer = client.post('/luna/action/usergroups/ghosts/_update', json={'comment': 'back', 'members': {}})
+    assert answer.status_code == 404
+    assert 'ghosts' not in luna.usergroups and luna.writes == []
+
+
+def test_without_a_route_to_luna_the_tabs_say_so_and_show_no_empty_list(client, luna):
+    luna.no_route = True
+    for route in ('/usergroups', '/access/node', '/luna/modal/holds/users/carol'):
+        answer = client.get(route)
+        assert answer.status_code == 404, route
+        assert 'trixd answered 404 on its route to Luna, so Luna was not asked' in answer.get_json()['message'], route
+
+
+def test_a_submitted_access_form_sends_only_what_differs(client, luna):
+    answer = client.post('/luna/action/access/node/node001/_update', json={
+        'owners': [], 'usergroups': ['physics'], 'access': 'rwxr-x---'})
+    assert answer.status_code == 200
+    assert luna.writes == [('POST', 'luna/config/node/node001/_chmod',
+                            {'config': {'node': {'node001': {'access': 'rwxr-x---'}}}})]
+
+
+def test_what_a_person_unknown_to_luna_holds_is_said_plainly(client):
+    page = client.get('/luna/modal/holds/users/dave').get_data(as_text=True)
+    assert 'Luna has no user dave yet' in page
+
+
+# ── an error trixd or Luna answers a call with ──────────────────────────
+
+def test_what_trixd_refuses_reaches_the_browser_under_its_own_status_never_a_500(client, monkeypatch):
+    monkeypatch.setattr(TrixdRequestHandler, 'call', lambda self, method, path, body=None:
+                        Answer(403, {'message': 'this needs reader; you hold none'}))
+    for route in ('/users', '/groups', '/usergroups', '/access/node', '/modal/users/update/carol'):
+        answer = client.get(route)
+        assert answer.status_code == 403, route
+        assert 'this needs reader; you hold none' in answer.get_json()['message'], route
+
+
+def test_a_role_trixd_refuses_after_the_create_answers_its_status(client, trixd):
+    trixd.refuse_roles = 'this needs manager; you hold operator'
+    answer = client.post('/action/users/_create', json={'uid': 'dave', 'role': 'reader'})
+    assert answer.status_code == 403
+    assert answer.get_json()['message'].startswith('User dave was created, but the role reader was not given')
+    assert 'dave' in trixd.users
+
+
+def test_a_role_that_was_not_given_does_not_keep_the_new_person_out_of_luna(client, trixd, luna):
+    trixd.refuse_roles = 'this needs manager; you hold operator'
+    answer = client.post('/action/users/_create', json={'uid': 'dave', 'role': 'reader'})
+    assert answer.status_code == 403
+    assert luna.users['dave'] == {'source': 'pam'}
+    luna.refuse = 'user is not permitted: that is for rootus and admin users'
+    answer = client.post('/action/users/_create', json={'uid': 'erin', 'role': 'reader'})
+    said = answer.get_json()['message']
+    assert 'the role reader was not given' in said and 'erin is not a Luna user yet' in said
+
+
+def test_a_usergroup_save_luna_stops_halfway_answers_its_status(client, luna):
+    luna.users['erin'] = {'source': 'pam'}
+    luna.refuse_path = '/members/_remove'
+    answer = client.post('/luna/action/usergroups/physics/_update', json={'members': {'erin': 'reader'}})
+    assert answer.status_code == 403
+    assert 'Done before that: giving erin the role reader in usergroup physics' in answer.get_json()['message']
 
 
 # ── signing in to trixd ─────────────────────────────────────────────────
@@ -288,7 +521,7 @@ def test_a_refused_sign_in_is_a_401_with_the_reason_never_a_500(client, monkeypa
     def refuse(self, method, path, body=None):
         raise trixd_client.Refused('trixd refused the OnDemand account: Invalid credentials')
     monkeypatch.setattr(TrixdRequestHandler, 'call', refuse)
-    for route in ('/users', '/groups'):
+    for route in ('/users', '/groups', '/usergroups', '/access/node'):
         answer = client.get(route)
         assert answer.status_code == 401, route
         assert answer.get_json() == {'message': 'trixd refused the OnDemand account: Invalid credentials' + TRIED}

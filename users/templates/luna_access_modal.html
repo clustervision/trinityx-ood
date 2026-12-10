@@ -1,0 +1,38 @@
+<form id="modal-form">
+  {% if limited %}
+  <p class="text-muted">Luna does not show you all its users and usergroups: the lists hold what is set now, you and your own usergroups.</p>
+  {% endif %}
+  <div class="form-group">
+    <label for="access-owners">Owners</label>
+    <select id="access-owners" class="form-control form-entry" multiple="multiple" size="6">
+      {% for user in candidates %}
+      <option value="{{ user }}" {{ 'selected' if user in owners }}>{{ user }}</option>
+      {% endfor %}
+    </select>
+    <small class="form-text text-muted">None selected: only rootus and Luna administrators own it. A person who is not a Luna user yet is made one.</small>
+  </div>
+  <div class="form-group">
+    <label for="access-usergroups">Usergroups</label>
+    <select id="access-usergroups" class="form-control form-entry" multiple="multiple" size="6">
+      {% for usergroup in all_usergroups %}
+      <option value="{{ usergroup }}" {{ 'selected' if usergroup in usergroups }}>{{ usergroup }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <label>Access</label>
+  <table class="table table-sm text-center" id="access-mode">
+    <thead><tr><th class="text-left"></th><th>read</th><th>change</th><th>operate</th></tr></thead>
+    <tbody>
+      {% for who in ['owners', 'usergroups', 'everyone else'] %}
+      {% set row = loop.index0 %}
+      <tr>
+        <td class="text-left">{{ who }}</td>
+        {% for bit in 'rwx' %}
+        <td><input type="checkbox" class="access-bit" data-position="{{ row * 3 + loop.index0 }}" data-bit="{{ bit }}"
+                   {{ 'checked' if access_mode[row * 3 + loop.index0] == bit }}></td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</form>

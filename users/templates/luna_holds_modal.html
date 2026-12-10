@@ -1,0 +1,42 @@
+{% if held is none %}
+<p>Luna has no user {{ name }} yet, so they hold nothing in Luna. Luna adds them at their first sign-in, or when they are given a membership or an ownership here.</p>
+{% elif target == 'users' %}
+{% set objects = held.get('access') or {} %}
+{% if objects %}
+<table class="table table-sm">
+  <thead><tr><th>Kind</th><th>Object</th><th>Holds</th></tr></thead>
+  <tbody>
+    {% for kind, names in objects|dictsort %}
+    {% for object, bits in names|dictsort %}
+    <tr><td>{{ kind }}</td><td>{{ object }}</td><td><code>{{ bits }}</code></td></tr>
+    {% endfor %}
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>{{ name }} may read no node, group or other object in Luna.</p>
+{% endif %}
+{% set hardware = held.get('hardware_access') or {} %}
+{% if hardware %}
+<p>May change the hardware fields of:
+  {% for kind, names in hardware|dictsort %}{{ kind }} {{ names|join(', ') }}{{ '; ' if not loop.last }}{% endfor %}</p>
+{% endif %}
+{% if held.get('create_access') %}
+<p>May create: {{ held['create_access']|join(', ') }}</p>
+{% endif %}
+{% else %}
+{% if held %}
+<table class="table table-sm">
+  <thead><tr><th>Kind</th><th>Object</th>{% for role in roles %}<th>{{ role }}</th>{% endfor %}</tr></thead>
+  <tbody>
+    {% for kind, names in held|dictsort %}
+    {% for object, modes in names|dictsort %}
+    <tr><td>{{ kind }}</td><td>{{ object }}</td>{% for role in roles %}<td><code>{{ modes.get(role, '') }}</code></td>{% endfor %}</tr>
+    {% endfor %}
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>Usergroup {{ name }} is listed on no object yet. Add it to a node, group or the cluster on the Luna access tab.</p>
+{% endif %}
+{% endif %}
