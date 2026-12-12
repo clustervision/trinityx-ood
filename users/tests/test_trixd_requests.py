@@ -41,6 +41,8 @@ class Trixd:
         self.roles = {'carol': 'reader'}
         # what a group gives, as trixd's GROUP_ROLES would
         self.by_group = {}
+        # the users trixd holds as disabled: no role is applied to them
+        self.disabled = set()
         self.refuse_roles = None
         # a trixd from before it said which role it applies
         self.says_applied = True
@@ -50,6 +52,8 @@ class Trixd:
 
     def effective(self, who):
         ladder = ('none', 'reader', 'operator', 'manager')
+        if who in self.disabled:
+            return 'none'
         if self.roles.get(who) not in (None,) + ladder:
             return self.roles[who]
         return max(self.roles.get(who, 'none'), self.by_group.get(who, 'none'), key=ladder.index)

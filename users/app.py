@@ -269,7 +269,7 @@ def action(target, name, action):
         handler.delete(target, name)
         return {"message": f'{target} {name} deleted successfully'}
     if action == 'update':
-        handler.update(target, name, data)
+        handler.update(target, name, data, old_data.get('role'))
         return {"message": f'{target} {name} updated successfully'}
     if action == 'create':
         handler.create(target, name, data)
