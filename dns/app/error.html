@@ -3,13 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <title>{{ table }} :: Error</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='index.css') }}">
     <style>
-      body { font-family: system-ui, sans-serif; padding: 2rem; color: #333; }
+      main { font-family: system-ui, sans-serif; padding: 2rem; color: #333; }
       .alert { background: #fdecea; border: 1px solid #f5c2c7; padding: 1rem; border-radius: 8px; }
     </style>
   </head>
   <body>
+    {% include "nav.html" %}
+    <main>
     <h1>{{ table }}</h1>
     <div class="alert">{{ error | safe }}</div>
+    </main>
   </body>
 </html>

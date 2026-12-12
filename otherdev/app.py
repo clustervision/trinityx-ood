@@ -80,7 +80,7 @@ def validate_home_directory():
     """
     Validate the $HOME directory of the user before proceeding further.
     """
-    if request.path.startswith('/static/'):
+    if request.path.startswith('/app/assets/'):
         return
     if HOME_ERROR:
         return render_template("error.html", table=TABLE_CAP, data="", error=HOME_ERROR)

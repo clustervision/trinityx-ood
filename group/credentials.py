@@ -54,8 +54,11 @@ PAGE = """<!doctype html>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ title }} :: Luna login</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='index.css') }}">
     <style>
-      body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 32rem; }
+      main { font-family: system-ui, sans-serif; margin: 2rem; max-width: 32rem; }
+      p { margin: .6rem 0; }
+      code { display: inline; width: auto; height: auto; }
       label { display: block; margin-top: .8rem; }
       input { width: 100%; padding: .4rem; box-sizing: border-box; }
       button { margin-top: 1rem; padding: .4rem 1.2rem; }
@@ -64,6 +67,8 @@ PAGE = """<!doctype html>
     </style>
   </head>
   <body>
+    {% include "nav.html" %}
+    <main>
     <h1>{{ title }}</h1>
     {% if error_only %}
     <p class="reason">{{ reason }}</p>
@@ -83,6 +88,7 @@ PAGE = """<!doctype html>
       <button type="submit">Log in</button>
     </form>
     {% endif %}
+    </main>
   </body>
 </html>"""
 
