@@ -18,10 +18,10 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>
 
 """
-Whose account a trixd tile reaches trixd with: trixd's peercred socket, as the signed-in
-person; else the person's own trixd login, ~/.trixd/trixd.ini, which holds an address and a
-name and no password; else the OnDemand trixd.ini; else a password prompt, which writes the
-person's own login. One source is chosen, and a refusal does not fall through to the next.
+Whose account a trixd tile reaches trixd with: the person's own trixd login,
+~/.trixd/trixd.ini, which holds an address and a name and no password; else trixd's peercred
+socket, as the signed-in person; else the OnDemand trixd.ini; else a password prompt, which
+writes the person's own login. An account the socket refuses goes on to the next of these.
 Where trixd answers comes from the ini. Luna data goes through trixd's forward,
 /api/v1/luna/..., never to Luna itself. Every trixd tile carries the same copy of this file.
 """
@@ -33,23 +33,23 @@ __maintainer__  = "Sumit Sharma"
 __email__       = "sumit.sharma@clustervision.com"
 __status__      = "Development"
 
-import base64
 import http.client
 import json
 import os
+import pwd
 import socket
 import stat
-import time
 from configparser import Error as IniError
 from configparser import RawConfigParser
 
+import jwt
 import requests
 from flask import jsonify, redirect, render_template_string, url_for
 from markupsafe import escape
 
 from constant import (
-    TRIXD_CONFIG_INI, TRIXD_DEFAULT_ENDPOINT, TRIXD_DEFAULT_PROTOCOL, TRIXD_DEFAULT_SOCKET,
-    TRIXD_DIR, TRIXD_PERSON_INI, TRIXD_TIMEOUT,
+    TRIXD_CONFIG_INI, TRIXD_DEFAULT_ENDPOINT, TRIXD_DEFAULT_PROTOCOL,
+    TRIXD_DEFAULT_SOCKET, TRIXD_PERSON_INI, TRIXD_PERSON_TOKEN, TRIXD_TIMEOUT,
 )
 
 PEERCRED, PERSON, CONFIG, LOGIN = 'peercred', 'person', 'config', 'login'
@@ -88,9 +88,9 @@ PAGE = """<!doctype html>
       <label>User name <input name="username" value="{{ username }}" autocomplete="username" required></label>
       <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
       {% if not known %}
-      <label>trixd address (host:port, or a URL) <input name="endpoint" placeholder="{{ default }}"></label>
-      <p class="hint">Leave it empty for {{ default }}. A host:port is asked over https; type a
-        URL to use http.</p>
+      <label>trixd address (host:port) <input name="endpoint" placeholder="{{ default }}"></label>
+      <p class="hint">Leave it empty for {{ default }}. A host:port you type is asked over
+        https.</p>
       {% endif %}
       <button type="submit">Log in</button>
     </form>
@@ -106,6 +106,19 @@ class Refused(Exception):
     is what the tile answers with: 401 for an account trixd refuses.
     """
     status = 401
+
+
+class SocketRefused(Refused):
+    """
+    trixd's peercred socket does not sign this account in: the next source is tried.
+    """
+
+
+class NotLoggedIn(Refused):
+    """
+    Nobody is logged in to trixd, or the person's own login ran out: the password prompt
+    is what helps.
+    """
 
 
 class Unanswered(Refused):
@@ -177,8 +190,8 @@ def _yes(value) -> bool:
 
 def place() -> dict:
     """
-    Where trixd answers and where its peercred socket is: from the person's own trixd ini,
-    else the OnDemand one; with neither readable, trixd's defaults on this controller.
+    Where trixd answers: from the person's own trixd ini, else the OnDemand one; with
+    neither readable, trixd's default on this controller.
     """
     for path in (os.path.expanduser(TRIXD_PERSON_INI), TRIXD_CONFIG_INI):
         parser = _ini(path)
@@ -186,20 +199,21 @@ def place() -> dict:
             return {'endpoint': parser.get('API', 'ENDPOINT'),
                     'protocol': parser.get('API', 'PROTOCOL', fallback='https'),
                     'verify': _yes(parser.get('API', 'VERIFY_CERTIFICATE', fallback='no')),
-                    'socket': parser.get('API', 'SOCKET', fallback=TRIXD_DEFAULT_SOCKET),
+                    'socket': TRIXD_DEFAULT_SOCKET,
                     'file': path}
     return {'endpoint': TRIXD_DEFAULT_ENDPOINT, 'protocol': TRIXD_DEFAULT_PROTOCOL,
             'verify': False, 'socket': TRIXD_DEFAULT_SOCKET, 'file': None}
 
 
-def choose(where: dict) -> str:
+def choose(where: dict, peercred: bool = True) -> str:
     """
-    The source: peercred, the person's own login, the OnDemand account, else a login.
+    The source: the person's own login, peercred, the OnDemand account, else a login.
+    peercred is False once the socket has refused the account.
     """
-    if _listening(where['socket']):
-        return PEERCRED
     if _ini(os.path.expanduser(TRIXD_PERSON_INI)):
         return PERSON
+    if peercred and _listening(where['socket']):
+        return PEERCRED
     if _ini(TRIXD_CONFIG_INI):
         return CONFIG
     return LOGIN
@@ -207,8 +221,8 @@ def choose(where: dict) -> str:
 
 def tried(where: dict) -> str:
     """
-    The address and the socket the tile uses and where the address comes from. A site can
-    move both, so every failure names them.
+    The address and the socket the tile uses and where the address comes from, named on
+    every failure.
     """
     origin = (f"from {where['file']}" if where['file']
               else where.get('origin', 'the default, as no trixd ini is readable'))
@@ -242,13 +256,21 @@ def describe(source: str) -> str:
     }[source]
 
 
-def token_file(source: str) -> str:
+def token_file() -> str:
     """
-    One cache per source, so one account's token is never sent as another's. A cached
-    token trixd answers 401 to, as one another controller signed, is dropped by the caller.
+    One token, as the luna command line keeps one: that of the source that signed in last.
     """
-    name = {PEERCRED: 'token.peercred', CONFIG: 'token.ondemand'}.get(source, 'token')
-    return os.path.join(os.path.expanduser(TRIXD_DIR), name)
+    return os.path.expanduser(TRIXD_PERSON_TOKEN)
+
+
+def account(source: str) -> str:
+    """
+    The name trixd knows the source's account by, which a token it issues carries as sub.
+    """
+    if source == PEERCRED:
+        return pwd.getpwuid(os.getuid()).pw_name
+    parser = _ini(os.path.expanduser(TRIXD_PERSON_INI) if source == PERSON else TRIXD_CONFIG_INI)
+    return parser.get('API', 'USERNAME', fallback='') if parser else ''
 
 
 class Trixd():
@@ -267,15 +289,27 @@ class Trixd():
 
     def token(self, fresh: bool = False) -> str:
         """
-        The cached token while its expiry lies ahead, else a new one from the source.
+        The cached token while its expiry lies ahead and it is the source's account's,
+        else a new one from the source. An account the peercred socket refuses goes on
+        to the next source.
         """
         if fresh:
             # trixd no longer takes the cached token: it is dropped, and the order starts
-            # again at peercred
-            _drop(token_file(self.source))
+            # again
+            _drop(token_file())
             self.source = choose(self.where)
-        cache = token_file(self.source)
-        held = _cached(cache)
+        try:
+            return self._from_source(fresh)
+        except SocketRefused as refusal:
+            self.source = choose(self.where, peercred=False)
+            if self.source == LOGIN:
+                raise NotLoggedIn(f'{NOT_LOGGED_IN}: {refusal} (peercred socket '
+                                  f"{self.where['socket']}) and no trixd ini is readable") from refusal
+            return self._from_source(fresh)
+
+    def _from_source(self, fresh: bool) -> str:
+        cache = token_file()
+        held = _cached(cache, account(self.source))
         if held:
             return held
         if self.source == PEERCRED:
@@ -286,10 +320,18 @@ class Trixd():
                                         parser.get('API', 'USERNAME', fallback=''),
                                         parser.get('API', 'PASSWORD', fallback='')))
         if self.source == PERSON:
-            # trixd does not renew a login yet: the person logs in again
-            raise Refused('trixd no longer takes your login; log in again' if fresh
-                          else 'Your trixd login has expired; log in again')
-        raise Refused(nobody(self.where))
+            # trixd does not renew a login yet: the socket is asked for the same account,
+            # else the person logs in again; the OnDemand account is not their choice
+            if _listening(self.where['socket']):
+                try:
+                    token = _peercred(self.where['socket'])
+                except SocketRefused:
+                    token = ''
+                if _issued_to(token, account(PERSON)):
+                    return _keep(cache, token)
+            raise NotLoggedIn('trixd no longer takes your login; log in again' if fresh
+                              else 'Your trixd login has expired; log in again')
+        raise NotLoggedIn(nobody(self.where))
 
     def call(self, method: str, path: str, body=None) -> requests.Response:
         """
@@ -338,6 +380,8 @@ def _peercred(path: str) -> str:
     if answer.status == 503:
         raise Busy(f"{said or 'trixd cannot sign anybody in now'} (peercred socket {path}); "
                    'your account was not refused')
+    if answer.status == 401:
+        raise SocketRefused(said or f'trixd answered 401 on {path}')
     if not isinstance(body, dict) or answer.status != 201 or 'token' not in body:
         raise Refused(said or f'trixd answered {answer.status} on {path}')
     return body['token']
@@ -384,20 +428,19 @@ def login(username: str, password: str, where: dict) -> None:
                      'PROTOCOL': where['protocol'],
                      'VERIFY_CERTIFICATE': 'yes' if where['verify'] else 'no'}
     _private(ini, parser.write)
-    _keep(token_file(PERSON), token)
+    _keep(token_file(), token)
 
 
 def _typed(endpoint: str) -> dict:
     """
-    Where the person said trixd answers: host:port over https, or a URL; nothing typed
+    Where the person said trixd answers, a host:port asked over https; nothing typed
     means trixd's default on this controller.
     """
-    endpoint = (endpoint or '').strip().rstrip('/')
-    protocol, _, address = endpoint.rpartition('://')
+    endpoint = (endpoint or '').strip()
     where = {'verify': False, 'socket': TRIXD_DEFAULT_SOCKET, 'file': None}
-    if not address:
+    if not endpoint:
         return {'endpoint': TRIXD_DEFAULT_ENDPOINT, 'protocol': TRIXD_DEFAULT_PROTOCOL, **where}
-    return {'endpoint': address, 'protocol': protocol or 'https', 'origin': 'as typed at the prompt', **where}
+    return {'endpoint': endpoint, 'protocol': 'https', 'origin': 'as typed at the prompt', **where}
 
 
 def _held(cache: str) -> str:
@@ -408,18 +451,23 @@ def _held(cache: str) -> str:
         return ''
 
 
-def _cached(cache: str):
+def _cached(cache: str, name: str):
     """
-    The cached token while its own expiry lies ahead, else None. trixd decides whether a
-    token is valid; this only saves asking for a new one on every call.
+    The cached token while its own expiry lies ahead and it was issued to this account,
+    else None. trixd decides whether a token is valid; this only saves asking for a new
+    one on every call.
     """
     token = _held(cache)
+    return token if _issued_to(token, name) else None
+
+
+def _issued_to(token: str, name: str) -> bool:
     try:
-        claims = token.split('.')[1]
-        claims = json.loads(base64.urlsafe_b64decode(claims + '=' * (-len(claims) % 4)))
-        return token if claims['exp'] > time.time() else None
-    except (IndexError, KeyError, ValueError, TypeError):
-        return None
+        claims = jwt.decode(token, options={'verify_signature': False, 'verify_exp': True, 'require': ['exp']})
+    except jwt.exceptions.PyJWTError:
+        return False
+    # a source may spell the name in another case than the person typed it
+    return bool(name) and str(claims.get('sub')).lower() == name.lower()
 
 
 def _drop(cache: str) -> None:
@@ -463,7 +511,7 @@ def _wants_page(request) -> bool:
 def _form(title: str, where: dict, why: str, username: str = '') -> str:
     known = f"{where['protocol']}://{where['endpoint']}" if where['file'] else ''
     return render_template_string(PAGE, title=title, reason=why, username=username, known=known,
-                                  default=f'{TRIXD_DEFAULT_PROTOCOL}://{TRIXD_DEFAULT_ENDPOINT}',
+                                  default=TRIXD_DEFAULT_ENDPOINT,
                                   action=url_for('trixd_login'), error_only=False,
                                   tried=tried(where))
 
@@ -497,7 +545,7 @@ def refused(request, title: str, refusal: Exception, key: str = 'message'):
     if not _wants_page(request):
         return jsonify({key: reason(refusal)}), refusal.status
     where = place()
-    if isinstance(refusal, Unanswered) or choose(where) in (PEERCRED, CONFIG):
+    if not isinstance(refusal, NotLoggedIn):
         return render_template_string(PAGE, title=title, reason=str(refusal), error_only=True,
                                       again=isinstance(refusal, Busy),
                                       tried=tried(where)), refusal.status
@@ -513,7 +561,7 @@ def gate(request, title: str, key: str = 'message'):
         return None
     where = place()
     if choose(where) == LOGIN:
-        return refused(request, title, Refused(nobody(where)), key)
+        return refused(request, title, NotLoggedIn(nobody(where)), key)
     return None
 
 

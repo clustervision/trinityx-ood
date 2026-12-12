@@ -39,7 +39,7 @@ from flask import Flask, render_template, request, jsonify, Response, stream_wit
 import urllib3
 from flask_cors import CORS
 from rest import Rest
-from constant import LICENSE, INI_FILE, TOKEN_FILE, APP_STATE
+from constant import LICENSE, INI_FILE, HOME_ERROR, APP_STATE
 import credentials
 from log import Log
 from helper import Helper
@@ -74,12 +74,12 @@ def validate_home_directory():
     """
     if request.path.startswith('/app/assets/') or request.path.startswith('/static/'):
         return
-    if "does not exist" in TOKEN_FILE:
-        response = {"status": False, "message": TOKEN_FILE}
+    if HOME_ERROR:
+        response = {"status": False, "message": HOME_ERROR}
         return response
     if request.endpoint == 'luna_login':
         return None
-    if credentials.choose(INI_FILE, TOKEN_FILE)[0] == credentials.LOGIN:
+    if credentials.choose(INI_FILE)[0] == credentials.LOGIN:
         return credentials.refused(request, TABLE_CAP, INI_FILE,
                                    credentials.Refused(credentials.NOT_LOGGED_IN))
     return None

@@ -7,19 +7,22 @@ never an HTTP 500. A refused sign-in is asked of Luna once.
 """
 
 import json
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import jwt
 import pytest
+from flask import render_template
 
-from conftest import LUNA_TILES, load
+from conftest import LUNA_TILES, ROOT, load
 
 pytest.importorskip('flask_cors')
 
 HTML = {'Accept': 'text/html'}
 JSON = {'Accept': 'application/json'}
+NAV, STYLE = 'class="tx-navbar"', 'href="/app/assets/index.css"'
 
 
 class Luna(BaseHTTPRequestHandler):
@@ -57,7 +60,7 @@ def tile(request, tmp_path, monkeypatch, luna):
     ini.write_text('[API]\nUSERNAME = ood\nPASSWORD = wrong\nPROTOCOL = http\n'
                    f'ENDPOINT = {luna}\nVERIFY_CERTIFICATE = no\n', encoding='utf-8')
     source = {'source': credentials.CONFIG}
-    monkeypatch.setattr(credentials, 'choose', lambda ini_file, token_file:
+    monkeypatch.setattr(credentials, 'choose', lambda ini_file:
                         (source['source'], str(ini), str(tmp_path / 'token')))
     app.app.config['TESTING'] = True
     client = app.app.test_client()
@@ -97,6 +100,26 @@ def test_a_refused_ondemand_account_is_a_401_for_a_call_never_a_500(tile):
     answer = tile.get('/', headers=JSON)
     assert answer.status_code == 401
     assert 'Invalid credentials for user ood' in answer.get_json()['message']
+
+
+def test_the_login_form_and_a_refusal_carry_the_list_pages_nav_bar(tile):
+    refusal = tile.get('/', headers=HTML).get_data(as_text=True)
+    tile.source['source'] = tile.credentials.LOGIN
+    form = tile.get('/', headers=HTML).get_data(as_text=True)
+    for page in (refusal, form):
+        assert NAV in page and STYLE in page
+    # with nobody logged in the nav bar's stylesheet and logo still load
+    for asset in ('index.css', 'static/img/logo.png'):
+        assert tile.get(f'/app/assets/{asset}').status_code == 200
+
+
+def test_the_error_page_carries_the_list_pages_nav_bar(tile):
+    if not os.path.isfile(os.path.join(ROOT, tile.name, 'app', 'error.html')):
+        pytest.skip(f'{tile.name} has no error page')
+    with tile.application.test_request_context():
+        page = render_template('error.html', table='Tile', data='', error='what went wrong')
+    assert 'what went wrong' in page
+    assert NAV in page and STYLE in page
 
 
 @pytest.mark.parametrize('source', ['CONFIG', 'PERSON'])

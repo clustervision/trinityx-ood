@@ -37,21 +37,19 @@ __maintainer__  = 'Dev-team'
 __email__       = 'support@clustervision.com'
 __status__      = 'Development'
 
-import base64
-import json
 import os
 import sys
 import re
-import time
 from collections import defaultdict
 from configparser import RawConfigParser
 
+import jwt
 import requests
 from flask import Flask, render_template, jsonify, abort, url_for, request
 from luna.boot import Boot
 
 from constant import (
-    INI_FILE, TOKEN_FILE, LICENSE, SOL_GRAB_URL, SOL_GRAB_TIMEOUT, APP_STATE,
+    INI_FILE, LICENSE, SOL_GRAB_URL, SOL_GRAB_TIMEOUT, APP_STATE,
 )
 import credentials
 
@@ -78,16 +76,15 @@ def _ran_out(token: str) -> bool:
     key. A token that cannot be read counts as run out; Luna decides on every call anyway.
     """
     try:
-        claims = token.split('.')[1]
-        claims = json.loads(base64.urlsafe_b64decode(claims + '=' * (-len(claims) % 4)))
-        return claims['exp'] <= time.time()
-    except (IndexError, KeyError, TypeError, ValueError):
+        jwt.decode(token, options={'verify_signature': False, 'verify_exp': True, 'require': ['exp']})
+    except jwt.exceptions.PyJWTError:
         return True
+    return False
 
 
 class LunaAPI:
     def __init__(self):
-        self.source, ini_file, self.token_file = credentials.choose(INI_FILE, TOKEN_FILE)
+        self.source, ini_file, self.token_file = credentials.choose(INI_FILE)
         self._token = None
         if self.source == credentials.LOGIN:
             raise credentials.Refused(credentials.NOT_LOGGED_IN)
@@ -100,15 +97,10 @@ class LunaAPI:
         self.password = a['PASSWORD'] if self.source == credentials.CONFIG else None
         self.verify = str(a.get('VERIFY_CERTIFICATE', 'False')).lower() in ('y', 'yes', 'true')
 
-    def _token_path_ok(self):
-        return isinstance(self.token_file, str)
-
     def _load_cached(self):
         if self._token:
             return self._token
-        if self._token_path_ok() and os.path.isfile(self.token_file):
-            with open(self.token_file, encoding='utf-8') as fh:
-                self._token = fh.read().strip() or None
+        self._token = credentials.held(self.source, self.token_file) or None
         return self._token
 
     def _new_token(self):
@@ -121,14 +113,11 @@ class LunaAPI:
                               timeout=5, verify=self.verify)
             body = r.json() if r.content else {}
         except (requests.exceptions.RequestException, ValueError) as error:
-            raise credentials.Refused(f'Luna did not answer at {self.base}/token: {error}') from error
+            raise credentials.Unanswered(f'Luna did not answer at {self.base}/token: {error}') from error
         if 'token' not in body:
             raise credentials.Refused(body.get('message') or f'Luna answered {r.status_code}')
         self._token = body['token']
-        if self._token_path_ok():
-            with open(self.token_file, 'w', encoding='utf-8') as fh:
-                fh.write(self._token)
-            os.chmod(self.token_file, 0o600)
+        credentials.hold(self._token)
         return self._token
 
     def token(self):
@@ -414,7 +403,7 @@ def luna_gate():
     """
     if request.path.startswith('/app/assets/') or request.endpoint == 'luna_login':
         return None
-    if credentials.choose(INI_FILE, TOKEN_FILE)[0] == credentials.LOGIN:
+    if credentials.choose(INI_FILE)[0] == credentials.LOGIN:
         return credentials.refused(request, TABLE_CAP, INI_FILE,
                                    credentials.Refused(credentials.NOT_LOGGED_IN))
     return None

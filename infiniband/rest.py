@@ -38,7 +38,10 @@ import jwt
 import urllib3
 from urllib3.util import Retry
 from log import Log
-from constant import INI_FILE, TOKEN_FILE
+from constant import INI_FILE
+
+# The OnDemand account's token is held in this process only and never written to a file.
+_ondemand_token = ''
 
 
 class Rest():
@@ -144,9 +147,8 @@ class Rest():
                 data = call.json()
                 if 'token' in data:
                     response = data['token']
-                    with open(TOKEN_FILE, 'w', encoding='utf-8') as file_data:
-                        file_data.write(response)
-                    os.chmod(TOKEN_FILE, mode=0o600)
+                    global _ondemand_token
+                    _ondemand_token = response
                 elif 'message' in data:
                     self.errors.append(data["message"])
             else:
@@ -166,17 +168,16 @@ class Rest():
         for further use.
         """
         response = False
-        if os.path.isfile(TOKEN_FILE):
-            with open(TOKEN_FILE, 'r', encoding='utf-8') as token:
-                token_data = token.read()
+        token_data = _ondemand_token
+        if token_data:
             try:
                 jwt.decode(token_data, options={'verify_signature': False, 'verify_exp': True, 'require': ['exp']})
                 response = token_data
             except (jwt.exceptions.DecodeError, jwt.exceptions.MissingRequiredClaimError):
                 self.logger.debug('Token Decode Error, Getting New Token.')
                 response = self.token()
-            except jwt.exceptions.ExpiredSignatureError:
-                self.logger.debug('Expired Signature Error, Getting New Token.')
+            except jwt.exceptions.PyJWTError:
+                self.logger.debug('Token Expired Or Not Usable, Getting New Token.')
                 response = self.token()
         if response is False:
             response = self.token()

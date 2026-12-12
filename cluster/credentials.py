@@ -54,8 +54,11 @@ PAGE = """<!doctype html>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ title }} :: Luna login</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='index.css') }}">
     <style>
-      body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 32rem; }
+      main { font-family: system-ui, sans-serif; margin: 2rem; max-width: 32rem; }
+      p { margin: .6rem 0; }
+      code { display: inline; width: auto; height: auto; }
       label { display: block; margin-top: .8rem; }
       input { width: 100%; padding: .4rem; box-sizing: border-box; }
       button { margin-top: 1rem; padding: .4rem 1.2rem; }
@@ -64,6 +67,8 @@ PAGE = """<!doctype html>
     </style>
   </head>
   <body>
+    {% include "nav.html" %}
+    <main>
     <h1>{{ title }}</h1>
     {% if error_only %}
     <p class="reason">{{ reason }}</p>
@@ -83,32 +88,68 @@ PAGE = """<!doctype html>
       <button type="submit">Log in</button>
     </form>
     {% endif %}
+    </main>
   </body>
 </html>"""
 
 
 class Refused(Exception):
     """
-    Luna turned the sign-in down, or nobody is logged in; the message says why.
+    Luna turned the sign-in down, or nobody is logged in; the message says why. status
+    is what the tile answers with.
     """
+    status = 401
+
+
+class Unanswered(Refused):
+    """
+    Luna did not answer at all, which says nothing about the account.
+    """
+    status = 502
 
 
 def _readable(path) -> bool:
     return bool(path) and os.path.isfile(path) and os.access(path, os.R_OK)
 
 
-def choose(config_ini: str, config_token) -> tuple:
+def choose(config_ini: str) -> tuple:
     """
     (source, ini file, token file): the person's own login first, the OnDemand file
-    second, as the luna command line reads them; with neither readable, a login. The token
-    cache follows the file, so one account's token is never sent as another's.
+    second, as the luna command line reads them; with neither readable, a login. Only a
+    person's own login has a token file; the OnDemand account's token is held in memory.
     """
     person_ini = os.path.expanduser(PERSON_INI_FILE)
     if _readable(person_ini):
         return PERSON, person_ini, os.path.expanduser(PERSON_TOKEN_FILE)
     if _readable(config_ini):
-        return CONFIG, config_ini, config_token
+        return CONFIG, config_ini, None
     return LOGIN, None, None
+
+
+# The OnDemand account's token is held in this process only and never written to a file.
+_ondemand_token = ''
+
+
+def hold(token: str) -> None:
+    """
+    Keep the OnDemand account's token for this process.
+    """
+    global _ondemand_token
+    _ondemand_token = token
+
+
+def held(source: str, token_file: str) -> str:
+    """
+    The token held, '' when there is none: the OnDemand account's from this process, a
+    person's own from their file.
+    """
+    if source == CONFIG:
+        return _ondemand_token
+    try:
+        with open(token_file, encoding='utf-8') as cache:
+            return cache.read().strip()
+    except (OSError, TypeError):
+        return ''
 
 
 def describe(source: str) -> str:
@@ -136,18 +177,14 @@ def renew(daemon: str, token_file: str, verify: bool) -> str:
     A person's own login keeps no password: the token held is exchanged at Luna for a new
     one, up to Luna's renewal age, as the luna command line does.
     """
-    try:
-        with open(token_file, encoding='utf-8') as cache:
-            held = cache.read().strip()
-    except (OSError, TypeError):
-        held = ''
-    if not held:
+    token = held(PERSON, token_file)
+    if not token:
         raise Refused(NOT_LOGGED_IN)
     try:
-        answer = requests.post(f'{daemon}/token', json={'token': held}, timeout=LUNA_TIMEOUT,
+        answer = requests.post(f'{daemon}/token', json={'token': token}, timeout=LUNA_TIMEOUT,
                                verify=verify).json()
     except (requests.exceptions.RequestException, ValueError) as error:
-        raise Refused(f'Luna did not answer at {daemon}/token: {error}') from error
+        raise Unanswered(f'Luna did not answer at {daemon}/token: {error}') from error
     if isinstance(answer, dict) and 'token' in answer:
         keep(token_file, answer['token'])
         return answer['token']
@@ -210,7 +247,7 @@ def login(username: str, password: str, endpoint: tuple) -> None:
                                timeout=LUNA_TIMEOUT, verify=_verify(verify))
         body = answer.json()
     except (requests.exceptions.RequestException, ValueError) as error:
-        raise Refused(f'Luna did not answer at {daemon}/token: {error}') from error
+        raise Unanswered(f'Luna did not answer at {daemon}/token: {error}') from error
     if not isinstance(body, dict) or 'token' not in body:
         said = body.get('message') if isinstance(body, dict) else None
         raise Refused(said or f'Luna answered {answer.status_code}')
@@ -280,7 +317,7 @@ def login_page(request, title: str, config_ini: str):
     try:
         login(username, request.form.get('password', ''), endpoint)
     except Refused as refusal:
-        return _form(title, config_ini, str(refusal), username), 401
+        return _form(title, config_ini, str(refusal), username), refusal.status
     return redirect(url_for('home'))
 
 
@@ -290,10 +327,10 @@ def refused(request, title: str, config_ini: str, refusal: Exception):
     message; a page gets the login form for a person's own login, else the message.
     """
     if not _wants_page(request):
-        return jsonify({'message': str(refusal)}), 401
-    if choose(config_ini, None)[0] == CONFIG:
-        return render_template_string(PAGE, title=title, reason=str(refusal), error_only=True), 401
-    return _form(title, config_ini, str(refusal)), 401
+        return jsonify({'message': str(refusal)}), refusal.status
+    if choose(config_ini)[0] == CONFIG:
+        return render_template_string(PAGE, title=title, reason=str(refusal), error_only=True), refusal.status
+    return _form(title, config_ini, str(refusal)), refusal.status
 
 
 def show_source(html: str, source: str) -> str:

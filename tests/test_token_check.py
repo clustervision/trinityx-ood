@@ -32,25 +32,24 @@ INI = ('[API]\n'
 def rest(request, tmp_path, monkeypatch):
     """A tile's Rest that has read no luna.ini, whose sign-in answers 'new-token'."""
     rest_module, = load(request.param, 'rest')
-    token_file, ini_file = str(tmp_path / 'token'), str(tmp_path / 'luna.ini')
-    monkeypatch.setattr(rest_module, 'TOKEN_FILE', token_file)
+    ini_file = str(tmp_path / 'luna.ini')
     monkeypatch.setattr(rest_module, 'INI_FILE', ini_file)
     credentials = getattr(rest_module, 'credentials', None)
     if credentials:
-        monkeypatch.setattr(credentials, 'choose', lambda ini, token: (credentials.CONFIG, ini_file, token_file))
+        monkeypatch.setattr(credentials, 'choose', lambda ini: (credentials.CONFIG, ini_file, None))
     handler = rest_module.Rest.__new__(rest_module.Rest)
     handler.logger = logging.getLogger('luna2-web-test')
     handler.token = lambda: 'new-token'
     handler.errors = []
-    handler.source, handler.ini_file, handler.token_file = 'config', ini_file, token_file
+    handler.source, handler.ini_file, handler.token_file = 'config', ini_file, None
     handler.secret_key = 'not the key Luna signs with'
-    handler.cached = token_file
+    handler.holder = credentials or rest_module
     return handler
 
 
 def _cache(rest, content):
-    with open(rest.cached, 'w', encoding='utf-8') as token:
-        token.write(content)
+    """The OnDemand account's token is held in the tile's memory, never in a file."""
+    rest.holder._ondemand_token = content
     return content
 
 
@@ -77,6 +76,19 @@ def test_token_without_expiry_is_renewed(rest):
 def test_unreadable_token_is_renewed(rest):
     _cache(rest, 'not a token')
     assert rest.get_token() == 'new-token'
+
+
+def test_a_token_refused_for_any_other_reason_is_renewed(rest, monkeypatch):
+    """Whatever PyJWT turns a cached token down for, the tile signs in again, as the luna command line does."""
+    def turn_down(*args, **kwargs):
+        raise jwt.exceptions.InvalidTokenError('not a token this version takes')
+    monkeypatch.setattr(jwt, 'decode', turn_down)
+    _cache(rest, _signed({'id': 1, 'exp': int(time.time()) + 3600}))
+    try:
+        token = rest.get_token()
+    except jwt.exceptions.PyJWTError as error:
+        token = f'not renewed: {error}'
+    assert token == 'new-token'
 
 
 def test_luna_ini_is_read_without_its_key(rest):
@@ -163,14 +175,15 @@ def luna():
 @pytest.fixture(params=[tile for tile in REST_COPIES if tile not in LUNA_TILES])
 def refused(request, tmp_path, monkeypatch, luna):
     """A tile's own Rest at a Luna that refuses the unexpired token in the tile's cache."""
+    home, ini_file = tmp_path / 'home', tmp_path / 'luna.ini'
+    home.mkdir()
+    monkeypatch.setenv('HOME', str(home))
     rest_module, = load(request.param, 'rest')
-    token_file, ini_file = tmp_path / 'token', tmp_path / 'luna.ini'
-    monkeypatch.setattr(rest_module, 'TOKEN_FILE', str(token_file))
     monkeypatch.setattr(rest_module, 'INI_FILE', str(ini_file))
     ini_file.write_text('[API]\nUSERNAME = admin\nPASSWORD = secret\nSECRET_KEY = a key the tile has no use for\n'
                         f'PROTOCOL = http\nENDPOINT = {luna}\nVERIFY_CERTIFICATE = no\n', encoding='utf-8')
     handler = rest_module.Rest()
-    handler.cached = str(token_file)
+    handler.holder, handler.home = rest_module, home
     handler.stale = _cache(handler, _signed({'id': 1, 'exp': int(time.time()) + 3600}))
     Luna.calls, Luna.accept, Luna.logins = [], {'fresh'}, True
     return handler
@@ -180,8 +193,8 @@ def test_a_token_luna_refuses_is_replaced_by_one_login_and_the_call_resent(refus
     answer = refused.get_raw('config/node')
     assert Luna.calls == [('GET', refused.stale), ('POST', None), ('GET', 'fresh')]
     assert answer.status_code == 200
-    with open(refused.cached, encoding='utf-8') as token:
-        assert token.read() == 'fresh'
+    # the new token is held in memory: no file is written for the OnDemand account
+    assert refused.holder._ondemand_token == 'fresh' and os.listdir(refused.home) == []
 
 
 def test_a_token_luna_refuses_again_is_not_sent_a_third_time(refused):
