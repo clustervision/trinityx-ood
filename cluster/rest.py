@@ -36,7 +36,7 @@ import jwt
 import urllib3
 from flask import url_for
 from log import Log
-from constant import INI_FILE, TOKEN_FILE
+from constant import HOME_ERROR, INI_FILE
 import credentials
 
 
@@ -68,7 +68,7 @@ class Rest():
         """
         self.username, self.password, self.daemon, self.secret_key, self.security, self.protocol = "", "", "", "", "", ""
         self.errors = []
-        self.source, self.ini_file, self.token_file = credentials.choose(INI_FILE, TOKEN_FILE)
+        self.source, self.ini_file, self.token_file = credentials.choose(INI_FILE)
         if self.source == credentials.LOGIN:
             self.errors.append(credentials.NOT_LOGGED_IN)
             return self.username, self.password, self.daemon, self.secret_key, self.errors, self.security
@@ -128,6 +128,8 @@ class Rest():
             # a person's own login keeps no password: the token held is renewed instead
             try:
                 return credentials.renew(self.daemon, self.token_file, self.security)
+            except credentials.Unanswered:
+                raise
             except credentials.Refused as refusal:
                 self.errors.append(str(refusal))
                 return False
@@ -142,12 +144,10 @@ class Rest():
                 data = call.json()
                 if "token" in data:
                     response = data["token"]
-                    if isinstance(self.token_file, dict):
-                        self.errors.append(self.token_file["error"])
+                    if HOME_ERROR:
+                        self.errors.append(HOME_ERROR)
                     else:
-                        with open(self.token_file, "w", encoding="utf-8") as file_data:
-                            file_data.write(response)
-                        os.chmod(self.token_file, mode=0o600)
+                        credentials.hold(response)
                 elif "message" in data:
                     self.errors.append(data["message"])
             else:
@@ -167,12 +167,11 @@ class Rest():
         for further use.
         """
         response = False
-        if isinstance(self.token_file, dict):
-            self.errors.append(self.token_file["error"])
+        if HOME_ERROR:
+            self.errors.append(HOME_ERROR)
             return response
-        if os.path.isfile(self.token_file):
-            with open(self.token_file, "r", encoding="utf-8") as token:
-                token_data = token.read()
+        token_data = credentials.held(self.source, self.token_file)
+        if token_data:
             try:
                 jwt.decode(token_data, options={"verify_signature": False, "verify_exp": True, "require": ["exp"]})
                 response = token_data

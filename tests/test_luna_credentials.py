@@ -94,15 +94,13 @@ def client_of(name: str, tmp_path, monkeypatch, luna: str, modules: tuple):
     loaded = load(name, *modules)
     app, credentials = loaded[0], loaded[-1]
     ondemand = tmp_path / 'ondemand-luna.ini'
-    token = str(home / '.luna-token.dat')
     for module in loaded[:-1]:
         monkeypatch.setattr(module, 'INI_FILE', str(ondemand), raising=False)
-        monkeypatch.setattr(module, 'TOKEN_FILE', token, raising=False)
     monkeypatch.setattr(credentials, 'CLI_INI_FILE', str(tmp_path / 'no-cli.ini'))
     app.app.config['TESTING'] = True
     client = app.app.test_client()
     client.rest = loaded[1] if len(loaded) == 3 else None
-    client.credentials, client.home, client.ondemand, client.luna, client.token = credentials, home, ondemand, luna, token
+    client.credentials, client.home, client.ondemand, client.luna = credentials, home, ondemand, luna
     Luna.calls, Luna.accept, Luna.renewals, Luna.forbid = [], set(), True, False
     return client
 
@@ -133,8 +131,7 @@ def person_ini(tile, token: str = None) -> None:
 
 
 def cache(tile, token: str) -> None:
-    with open(tile.token, 'w', encoding='utf-8') as held:
-        held.write(token)
+    tile.credentials.hold(token)
 
 
 def ask(tile) -> None:
@@ -164,8 +161,17 @@ def test_the_ondemand_account_alone_is_used_and_named_on_the_page(tile):
     assert answer.status_code == 200
     assert 'the OnDemand Luna account' in answer.get_data(as_text=True)
     assert Luna.calls[0] == ('POST', '/token', {'username': 'ood', 'password': 'right'})
-    # its token goes into the tile's own cache, never into the person's
-    assert os.path.isfile(tile.token) and not (tile.home / '.luna' / 'token').exists()
+    # its token stays in the tile's memory: no file is written for the OnDemand account
+    assert os.listdir(tile.home) == []
+
+
+@pytest.mark.parametrize('name', [name for name in LUNA_TILES if name != 'nodeboot'])
+def test_a_home_folder_that_is_not_there_is_said_on_the_page(name, tmp_path, monkeypatch):
+    monkeypatch.setenv('HOME', str(tmp_path / 'no-home'))
+    app, = load(name, 'app')
+    app.app.config['TESTING'] = True
+    page = app.app.test_client().get('/', headers=HTML).get_data(as_text=True)
+    assert 'does not exist or lacks read/write permissions' in page
 
 
 def test_the_persons_own_login_comes_before_the_ondemand_account(tile):
@@ -284,24 +290,38 @@ def test_a_typed_address_that_does_not_answer_is_a_reason_and_writes_nothing(til
     answer = tile.post('/login', data={'username': 'alice', 'password': 'right', 'endpoint': tile.luna},
                        headers=HTML)
     page = answer.get_data(as_text=True)
-    assert answer.status_code == 401
+    assert answer.status_code == 502
     assert 'Luna did not answer at https://' in page and 'name="password"' in page
     assert not (tile.home / '.luna' / 'luna.ini').exists()
 
 
 # ── nodeboot ────────────────────────────────────────────────────────────
 
-def test_nodeboot_shows_the_reason_when_luna_does_not_answer(nodeboot):
+def closed_port() -> str:
+    """An address on this machine where nothing listens."""
     listener = socket.socket()
     listener.bind(('127.0.0.1', 0))
     closed = f'127.0.0.1:{listener.getsockname()[1]}'
     listener.close()
+    return closed
+
+
+def test_a_renewal_luna_does_not_answer_is_a_502_and_not_a_refusal(tile):
+    tile.luna = closed_port()
+    person_ini(tile, signed('alice', -60))
+    answer = tile.get('/', headers=JSON)
+    assert 'Luna did not answer at http://' in answer.get_json()['message']
+    assert answer.status_code == 502
+
+
+def test_nodeboot_shows_the_reason_when_luna_does_not_answer(nodeboot):
+    closed = closed_port()
     ondemand_ini(nodeboot, endpoint=closed)
     # an error the tile does not catch shows as the HTTP 500 a person would get
     nodeboot.application.config['PROPAGATE_EXCEPTIONS'] = False
     for wanted in (HTML, JSON):
         answer = nodeboot.get('/', headers=wanted)
-        assert answer.status_code == 401
+        assert answer.status_code == 502
         assert f'Luna did not answer at http://{closed}/token' in answer.get_data(as_text=True)
 
 

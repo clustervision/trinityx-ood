@@ -38,7 +38,7 @@ from flask import Flask, flash, jsonify, redirect, render_template, request, url
 import urllib3
 from flask_cors import CORS
 from rest import Rest
-from constant import INI_FILE, LICENSE, TOKEN_FILE, APP_STATE
+from constant import INI_FILE, LICENSE, HOME_ERROR, APP_STATE
 import credentials
 from helper import Helper
 from log import Log
@@ -76,11 +76,11 @@ def validate_home_directory():
     """
     if request.path.startswith('/app/assets/'):
         return
-    if isinstance(TOKEN_FILE, dict):
-        return render_template("error.html", table='Group', data="", error=TOKEN_FILE["error"])
+    if HOME_ERROR:
+        return render_template("error.html", table='Group', data="", error=HOME_ERROR)
     if request.endpoint == 'luna_login':
         return None
-    if credentials.choose(INI_FILE, TOKEN_FILE)[0] == credentials.LOGIN:
+    if credentials.choose(INI_FILE)[0] == credentials.LOGIN:
         return credentials.refused(request, TABLE_CAP, INI_FILE,
                                    credentials.Refused(credentials.NOT_LOGGED_IN))
     return None

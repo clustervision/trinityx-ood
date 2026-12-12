@@ -39,7 +39,7 @@ import jwt
 import urllib3
 from urllib3.util import Retry
 from log import Log
-from constant import INI_FILE, TOKEN_FILE
+from constant import INI_FILE
 import credentials
 
 
@@ -80,7 +80,7 @@ class Rest():
         self.username, self.password, self.daemon = "", "", ""
         self.secret_key, self.security = "", ""
         self.errors = []
-        self.source, self.ini_file, self.token_file = credentials.choose(INI_FILE, TOKEN_FILE)
+        self.source, self.ini_file, self.token_file = credentials.choose(INI_FILE)
         if self.source == credentials.LOGIN:
             self.errors.append(credentials.NOT_LOGGED_IN)
             return (
@@ -143,6 +143,8 @@ class Rest():
             # a person's own login keeps no password: the token held is renewed instead
             try:
                 return credentials.renew(self.daemon, self.token_file, self.security)
+            except credentials.Unanswered:
+                raise
             except credentials.Refused as refusal:
                 self.errors.append(str(refusal))
                 return False
@@ -163,9 +165,7 @@ class Rest():
                 data = call.json()
                 if 'token' in data:
                     response = data['token']
-                    with open(self.token_file, 'w', encoding='utf-8') as file_data:
-                        file_data.write(response)
-                    os.chmod(self.token_file, mode=0o600)
+                    credentials.hold(response)
                 elif 'message' in data:
                     self.errors.append(data["message"])
             else:
@@ -185,9 +185,8 @@ class Rest():
         for further use.
         """
         response = False
-        if os.path.isfile(self.token_file):
-            with open(self.token_file, 'r', encoding='utf-8') as token:
-                token_data = token.read()
+        token_data = credentials.held(self.source, self.token_file)
+        if token_data:
             try:
                 jwt.decode(token_data, options={'verify_signature': False, 'verify_exp': True, 'require': ['exp']})
                 response = token_data

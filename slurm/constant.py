@@ -31,9 +31,11 @@ __status__      = "Development"
 # trixd: the person's own login and the OnDemand account. Where trixd answers is read from
 # these files; with neither readable, the defaults below name trixd on this controller.
 TRIXD_PERSON_INI = '~/.trixd/trixd.ini'
-TRIXD_DIR = '~/.trixd'
+TRIXD_PERSON_TOKEN = '~/.trixd/token'
 TRIXD_CONFIG_INI = '/trinity/local/ondemand/3.0/config/trixd.ini'
 TRIXD_DEFAULT_SOCKET = '/run/trixd/peercred.sock'
 TRIXD_DEFAULT_ENDPOINT = 'localhost:7071'
 TRIXD_DEFAULT_PROTOCOL = 'http'
 TRIXD_TIMEOUT = 10
+# The role that administers trixd; the ini account passes whatever its role.
+TRIXD_ADMIN_ROLE = 'manager'

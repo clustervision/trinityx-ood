@@ -3,7 +3,7 @@ import os
 import sys
 from flask import Flask, jsonify, render_template, request
 from flask_cors import CORS
-from constant import APP_STATE, INI_FILE, LICENSE, TOKEN_FILE
+from constant import APP_STATE, INI_FILE, LICENSE, HOME_ERROR
 import credentials
 from log import Log
 from rest import Rest
@@ -30,11 +30,11 @@ if APP_STATE is False:
 def validate_home_directory():
     if request.path.startswith("/app/assets/"):
         return None
-    if isinstance(TOKEN_FILE, dict):
-        return render_template("error.html", table="Secrets", data="", error=TOKEN_FILE["error"])
+    if HOME_ERROR:
+        return render_template("error.html", table="Secrets", data="", error=HOME_ERROR)
     if request.endpoint == 'luna_login':
         return None
-    if credentials.choose(INI_FILE, TOKEN_FILE)[0] == credentials.LOGIN:
+    if credentials.choose(INI_FILE)[0] == credentials.LOGIN:
         return credentials.refused(request, "Secrets", INI_FILE,
                                    credentials.Refused(credentials.NOT_LOGGED_IN))
     return None

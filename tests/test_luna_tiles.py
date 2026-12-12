@@ -57,7 +57,7 @@ def tile(request, tmp_path, monkeypatch, luna):
     ini.write_text('[API]\nUSERNAME = ood\nPASSWORD = wrong\nPROTOCOL = http\n'
                    f'ENDPOINT = {luna}\nVERIFY_CERTIFICATE = no\n', encoding='utf-8')
     source = {'source': credentials.CONFIG}
-    monkeypatch.setattr(credentials, 'choose', lambda ini_file, token_file:
+    monkeypatch.setattr(credentials, 'choose', lambda ini_file:
                         (source['source'], str(ini), str(tmp_path / 'token')))
     app.app.config['TESTING'] = True
     client = app.app.test_client()

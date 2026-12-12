@@ -31,7 +31,7 @@ import os
 import sys
 from flask import Flask, jsonify, request, render_template
 from rest import Rest
-from constant import LICENSE, INI_FILE, TOKEN_FILE, APP_STATE
+from constant import LICENSE, INI_FILE, HOME_ERROR, APP_STATE
 import credentials
 from helper import Helper
 from log import Log
@@ -58,11 +58,11 @@ def validate_home_directory():
     """
     if request.path.startswith('/app/assets/'):
         return None
-    if isinstance(TOKEN_FILE, dict):
-        return render_template("error.html", table=TABLE_CAP, data="", error=TOKEN_FILE["error"])
+    if HOME_ERROR:
+        return render_template("error.html", table=TABLE_CAP, data="", error=HOME_ERROR)
     if request.endpoint == 'luna_login':
         return None
-    if credentials.choose(INI_FILE, TOKEN_FILE)[0] == credentials.LOGIN:
+    if credentials.choose(INI_FILE)[0] == credentials.LOGIN:
         return credentials.refused(request, TABLE_CAP, INI_FILE,
                                    credentials.Refused(credentials.NOT_LOGGED_IN))
     return None

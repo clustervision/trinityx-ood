@@ -93,7 +93,7 @@ def client(app_module, tmp_path, monkeypatch):
     ini_file = tmp_path / 'luna.ini'
     ini_file.write_text('[API]\n')
     monkeypatch.setattr(app_module, 'INI_FILE', str(ini_file))
-    monkeypatch.setattr(app_module, 'TOKEN_FILE', str(tmp_path / '.luna-token.dat'))
+    monkeypatch.setattr(app_module, 'HOME_ERROR', None)
     monkeypatch.setattr(app_module, 'STATE_PATH', str(tmp_path / 'state.json'))
     return app_module.app.test_client()
 
