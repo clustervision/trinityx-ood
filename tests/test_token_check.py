@@ -76,6 +76,19 @@ def test_unreadable_token_is_renewed(rest):
     assert rest.get_token() == 'new-token'
 
 
+def test_a_token_refused_for_any_other_reason_is_renewed(rest, monkeypatch):
+    """Whatever PyJWT turns a cached token down for, the tile signs in again, as the luna command line does."""
+    def turn_down(*args, **kwargs):
+        raise jwt.exceptions.InvalidTokenError('not a token this version takes')
+    monkeypatch.setattr(jwt, 'decode', turn_down)
+    _cache(rest, _signed({'id': 1, 'exp': int(time.time()) + 3600}))
+    try:
+        token = rest.get_token()
+    except jwt.exceptions.PyJWTError as error:
+        token = f'not renewed: {error}'
+    assert token == 'new-token'
+
+
 def test_luna_ini_is_read_without_its_key(rest):
     with open(rest.ini_file, 'w', encoding='utf-8') as ini:
         ini.write(INI.replace('SECRET_KEY = a key the tile has no use for\n', ''))
