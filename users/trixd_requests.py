@@ -198,21 +198,23 @@ class TrixdRequestHandler():
         if role != stored:
             self._give_role(name, role, f'User {name} was created')
 
-    def update(self, target: str, name: str, data: dict) -> None:
+    def update(self, target: str, name: str, data: dict, stored: str = None) -> None:
         """
         Changes what was sent on a user or group that is there; a name that is gone is not
-        created again. A user's role is given through trixd's own users.
+        created again. A user's role is given through trixd's own users. stored is the
+        user's role when the caller has read it, so trixd's users are not listed again.
         """
         body = self._body(target, data)
         role = data.get('role') if target == 'users' else None
-        stored = self.stored_role(name) if role is not None else None
+        if role is not None and stored is None:
+            stored = self.stored_role(name)
         if body:
             resp = self.call('PATCH', f'directory/{target}/{name}', body)
             if resp.status_code == 404:
                 raise LookupError(f"The {target[:-1]} {name} no longer exists. The list has been refreshed.")
             if resp.status_code != 200:
                 raise Declined(f"Error {get_error_message(resp)} while updating {target}, received status code {resp.status_code}", resp.status_code)
-        if role != stored:
+        if role is not None and role != stored:
             self._give_role(name, role, f'User {name} was changed' if body else '')
 
     @staticmethod

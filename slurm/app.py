@@ -58,17 +58,16 @@ from helpers import (
     managed_by_ood,
 )
 import trixd_client
+from constant import TRIXD_ADMIN_ROLE
 
 
 
 
 home_dir = os.path.expanduser("~")
 if os.path.exists(home_dir) and os.access(home_dir, os.R_OK | os.W_OK):
-    TOKEN_FILE = f"{home_dir}/.luna-token.dat"
+    HOME_ERROR = None
 else:
-    TOKEN_FILE = {
-        "error": f"The home directory '{home_dir}' does not exist or lacks read/write permissions."
-    }
+    HOME_ERROR = f"The home directory '{home_dir}' does not exist or lacks read/write permissions."
 
 TABLE_CAP = 'Slurm'
 LICENSE = '/trinity/local/ondemand/3.0/LICENSE.txt'
@@ -88,9 +87,34 @@ def validate_home_directory():
     """
     if request.path.startswith('/static/'):
         return
-    if isinstance(TOKEN_FILE, dict):
-        raise Exception(TOKEN_FILE["error"])
-    return trixd_client.gate(request, TABLE_CAP)
+    if HOME_ERROR:
+        raise Exception(HOME_ERROR)
+    if request.endpoint in ('trixd_login', 'static'):
+        return None
+    return trixd_client.gate(request, TABLE_CAP) or admins_only()
+
+
+class NotAnAdmin(trixd_client.Refused):
+    """
+    Signed in to trixd, but not as somebody who administers it.
+    """
+    status = 403
+
+
+def admins_only() -> None:
+    """
+    The tile changes the cluster's Slurm configuration: trixd is asked which role the
+    signed-in person holds, and only its administrators get the tile.
+    """
+    answer = trixd_client.Trixd().call('GET', 'auth/whoami')
+    try:
+        held = answer.json()
+    except ValueError:
+        held = {}
+    if answer.status_code != 200:
+        raise NotAnAdmin(held.get('message') or f'trixd answered {answer.status_code}')
+    if not (held.get('rootus') or held.get('role') == TRIXD_ADMIN_ROLE):
+        raise NotAnAdmin(f"This needs {TRIXD_ADMIN_ROLE}; {held.get('principal')} holds {held.get('role')}")
 
 
 @app.route('/login', methods=['GET', 'POST'])

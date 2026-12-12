@@ -27,7 +27,7 @@ function renderRole(cell, formatterParams) {
     if (!user.effective) {
         note = '(stored; this trixd does not say which role it applies)';
     } else if (user.role && user.role !== user.effective) {
-        note = '(own: ' + user.role + ', the rest by group)';
+        note = '(own: ' + user.role + (user.effective === 'none' ? ', not applied: disabled)' : ', the rest by group)');
     }
     if (note) {
         shown.append(' ').append($('<span class="text-muted">').text(note));

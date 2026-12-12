@@ -6,6 +6,7 @@ the reason under the key the page reads, with the daemon's status, never an HTTP
 """
 
 import json
+import types
 
 import pytest
 
@@ -164,3 +165,19 @@ def test_the_node_stream_says_why_when_trixd_stops_answering_between_two_batches
     seen = events(client.get('/get_nodes/'))
     assert [name for name, _ in seen] == ['meta', 'batch', 'error']
     assert seen[-1][1] == {'status': False, 'message': 'trixd did not answer: connection refused' + TRIED}
+
+
+def test_an_account_the_peercred_socket_refuses_gets_the_password_prompt(tmp_path, monkeypatch):
+    """With no trixd ini readable, the order ends at the prompt, not at the socket's refusal."""
+    said = types.SimpleNamespace(status=401, read=lambda: b'{"message": "this account may not sign in to trixd"}')
+    socket = types.SimpleNamespace(request=lambda method, url: None, getresponse=lambda: said,
+                                   close=lambda: None)
+    monkeypatch.setattr(trixd_client, '_SocketConnection', lambda path: socket)
+    monkeypatch.setattr(trixd_client, '_listening', lambda path: True)
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setattr(trixd_client, 'TRIXD_CONFIG_INI', str(tmp_path / 'no-ondemand.ini'))
+    app.app.config['TESTING'] = True
+    answer = app.app.test_client().get('/', headers={'Accept': 'text/html'})
+    page = answer.get_data(as_text=True)
+    assert answer.status_code == 401
+    assert 'this account may not sign in to trixd' in page and 'name="password"' in page

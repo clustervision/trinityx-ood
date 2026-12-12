@@ -308,7 +308,7 @@ def action(target, name, action):
             return {"message": f'User {name} was deleted. {left}', "warning": True}
         return {"message": f'{target} {name} deleted successfully'}
     if action == 'update':
-        handler.update(target, name, data)
+        handler.update(target, name, data, old_data.get('role'))
         return {"message": f'{target} {name} updated successfully'}
     if action == 'create':
         # the directory first, so Luna is never given a name the directory does not have;

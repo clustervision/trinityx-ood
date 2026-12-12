@@ -44,7 +44,7 @@
       {% endif %}
     </select>
     {% if item['effective'] and item['effective'] != item['role'] %}
-    <small class="form-text text-muted">trixd applies {{item['effective']}}, the rest by group. This sets the user's own role.</small>
+    <small class="form-text text-muted">{% if item['effective'] == roles[0] %}trixd applies no role to a disabled user.{% else %}trixd applies {{item['effective']}}, the rest by group.{% endif %} This sets the user's own role.</small>
     {% endif %}
   </div>
     {% else %}

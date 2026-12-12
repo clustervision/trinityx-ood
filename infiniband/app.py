@@ -12,7 +12,7 @@ from markupsafe import escape
 from base.config import get_configs
 from rest import Rest
 from helper import Helper
-from constant import INI_FILE, TOKEN_FILE, LICENSE
+from constant import INI_FILE, HOME_ERROR, LICENSE
 STATE_PATH = os.path.join(os.path.dirname(__file__), "state.json")
 CONFIGS = get_configs()
 
@@ -31,8 +31,8 @@ def validate_home_directory():
     """
     if request.path.startswith('/static/'):
         return
-    if isinstance(TOKEN_FILE, dict):
-        raise Exception(TOKEN_FILE["error"])
+    if HOME_ERROR:
+        raise Exception(HOME_ERROR)
     file_check = os.path.isfile(INI_FILE)
     if file_check is False:
         raise Exception(f'Luna Configuration File: <strong>{INI_FILE}</strong> Not Found')

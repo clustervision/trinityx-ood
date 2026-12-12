@@ -6,15 +6,16 @@ trixd tiles carry the same copy of trixd_client.py, so one copy is tested here;
 test_copies.py fails when the copies differ.
 """
 
-import base64
 import json
 import os
+import pwd
 import stat
 import threading
 import time
 import types
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import jwt
 import pytest
 
 pytest.importorskip('flask')
@@ -26,21 +27,26 @@ from conftest import TRIXD_TILES, load
 trixd_client, = load(TRIXD_TILES[0], 'trixd_client')
 
 
-def a_token(seconds: int) -> str:
-    """A token shaped as trixd's, its expiry the given seconds from now."""
-    claims = base64.urlsafe_b64encode(json.dumps({'exp': time.time() + seconds}).encode()).decode().rstrip('=')
-    return f'header.{claims}.signature'
+# the account trixd's peercred socket signs this process in as
+ME = pwd.getpwuid(os.getuid()).pw_name
+
+
+def a_token(seconds: int, name: str = 'carol') -> str:
+    """A token as trixd signs it for the name, its expiry the given seconds from now."""
+    return jwt.encode({'sub': name, 'exp': int(time.time()) + seconds}, 'a key only trixd holds',
+                      algorithm='HS256')
 
 
 @pytest.fixture
 def files(tmp_path, monkeypatch):
     """The person's trixd folder and the OnDemand ini, in a folder of the test's own."""
     person = tmp_path / 'home' / '.trixd'
-    monkeypatch.setattr(trixd_client, 'TRIXD_DIR', str(person))
-    monkeypatch.setattr(trixd_client, 'TRIXD_PERSON_INI', str(person / 'trixd.ini'))
+    # the person's files are named from their home, wherever the tile keeps them
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
     monkeypatch.setattr(trixd_client, 'TRIXD_CONFIG_INI', str(tmp_path / 'ondemand' / 'trixd.ini'))
     monkeypatch.setattr(trixd_client, '_listening', lambda path: False)
-    return {'person': person / 'trixd.ini', 'config': tmp_path / 'ondemand' / 'trixd.ini', 'dir': person}
+    return {'person': person / 'trixd.ini', 'config': tmp_path / 'ondemand' / 'trixd.ini', 'dir': person,
+            'token': str(person / 'token')}
 
 
 def write_ini(path, endpoint, **more):
@@ -72,20 +78,21 @@ def test_the_persons_own_login_comes_before_the_ondemand_ini(files):
     assert trixd_client.choose(where) == trixd_client.PERSON
 
 
-def test_the_peercred_socket_comes_first(files, monkeypatch):
-    write_ini(files['person'], 'elsewhere:7071', socket='/run/elsewhere.sock')
+def test_the_peercred_socket_is_trixds_own_and_no_ini_moves_it(files, monkeypatch):
+    write_ini(files['config'], 'elsewhere:7071', socket='/run/elsewhere.sock')
     listened = []
     monkeypatch.setattr(trixd_client, '_listening', lambda path: listened.append(path) or True)
     assert trixd_client.choose(trixd_client.place()) == trixd_client.PEERCRED
-    assert listened == ['/run/elsewhere.sock']
+    assert listened == ['/run/trixd/peercred.sock']
 
 
-@pytest.mark.parametrize('readable', [(), ('config',), ('person',), ('person', 'config')])
-def test_peercred_comes_before_every_ini_and_before_the_prompt(files, monkeypatch, readable):
+@pytest.mark.parametrize('readable, source', [((), 'peercred'), (('config',), 'peercred'),
+                                              (('person',), 'person'), (('person', 'config'), 'person')])
+def test_the_persons_own_login_comes_before_peercred_and_peercred_before_the_rest(files, monkeypatch, readable, source):
     for which in readable:
         write_ini(files[which], 'controller:7070')
     monkeypatch.setattr(trixd_client, '_listening', lambda path: True)
-    assert trixd_client.choose(trixd_client.place()) == trixd_client.PEERCRED
+    assert trixd_client.choose(trixd_client.place()) == source
 
 
 def test_peercred_needs_no_ini_and_no_password(files, monkeypatch):
@@ -107,18 +114,110 @@ def test_an_ini_without_an_address_is_not_one(files):
     assert trixd_client.choose(trixd_client.place()) == trixd_client.LOGIN
 
 
-def test_each_account_has_its_own_token_cache(files):
-    caches = {trixd_client.token_file(source) for source in
-              (trixd_client.PEERCRED, trixd_client.PERSON, trixd_client.CONFIG)}
-    assert len(caches) == 3
+# ── an account the peercred socket refuses ──────────────────────────────
+
+@pytest.fixture
+def refusing_socket(files, monkeypatch):
+    """trixd's socket listens and answers this account 401; what is asked of it is listed."""
+    asked = []
+    said = types.SimpleNamespace(status=401, read=lambda: b'{"message": "this account may not sign in to trixd"}')
+
+    def connect(path):
+        asked.append(path)
+        return types.SimpleNamespace(request=lambda method, url: None, getresponse=lambda: said,
+                                     close=lambda: None)
+    monkeypatch.setattr(trixd_client, '_listening', lambda path: True)
+    monkeypatch.setattr(trixd_client, '_SocketConnection', connect)
+    return asked
+
+
+def token_of(tile, fresh=False):
+    """The token, or the refusal in words; a refused socket was the end of it before."""
+    try:
+        return tile.token(fresh)
+    except trixd_client.Refused as refusal:
+        return f'refused: {refusal}'
+
+
+def test_an_expired_login_of_the_persons_own_asks_the_socket_and_then_the_prompt(files, refusing_socket, monkeypatch):
+    write_ini(files['person'], 'localhost:7071', username=ME)
+    write_ini(files['config'], 'localhost:7071', username='trixd', password='a long passphrase')
+    signed = []
+    monkeypatch.setattr(trixd_client, 'sign_in', lambda *sent: signed.append(sent) or a_token(600, 'trixd'))
+    tile = trixd_client.Trixd()
+    assert token_of(tile) == 'refused: Your trixd login has expired; log in again'
+    # the person chose their own login: the OnDemand account is not tried for them
+    assert (tile.source, refusing_socket, signed) == (trixd_client.PERSON, ['/run/trixd/peercred.sock'], [])
+
+
+@pytest.mark.parametrize('fresh', [False, True])
+def test_a_login_of_the_persons_own_that_ran_out_is_renewed_from_the_socket(files, monkeypatch, fresh):
+    write_ini(files['person'], 'localhost:7071', username=ME)
+    with open(files['token'], 'w', encoding='utf-8') as handle:
+        # trixd refuses this one with 401 when fresh, as a token of the other controller
+        handle.write(a_token(600 if fresh else -60, ME))
+    from_the_socket = a_token(900, ME)
+    monkeypatch.setattr(trixd_client, '_listening', lambda path: True)
+    monkeypatch.setattr(trixd_client, '_peercred', lambda path: from_the_socket)
+    tile = trixd_client.Trixd()
+    assert token_of(tile, fresh) == from_the_socket
+    assert tile.source == trixd_client.PERSON
+    with open(files['token'], encoding='utf-8') as handle:
+        assert handle.read() == from_the_socket
+
+
+def test_the_sockets_token_for_another_account_than_the_persons_login_is_not_taken(files, monkeypatch):
+    write_ini(files['person'], 'localhost:7071', username='not-' + ME)
+    asked = []
+    monkeypatch.setattr(trixd_client, '_listening', lambda path: True)
+    monkeypatch.setattr(trixd_client, '_peercred', lambda path: asked.append(path) or a_token(900, ME))
+    assert token_of(trixd_client.Trixd()) == 'refused: Your trixd login has expired; log in again'
+    assert asked == ['/run/trixd/peercred.sock'] and not os.path.exists(files['token'])
+
+
+def test_an_account_the_socket_refuses_goes_on_to_the_ondemand_account(files, refusing_socket, monkeypatch):
+    write_ini(files['config'], 'localhost:7071', username='trixd', password='a long passphrase')
+    token = a_token(600, 'trixd')
+    monkeypatch.setattr(trixd_client, 'sign_in', lambda base, verify, username, password: token)
+    tile = trixd_client.Trixd()
+    assert token_of(tile) == token
+    assert tile.source == trixd_client.CONFIG
+    assert os.path.exists(files['token'])
+
+
+def test_an_account_the_socket_refuses_ends_at_the_password_prompt(files, refusing_socket):
+    assert token_of(trixd_client.Trixd()) == (
+        'refused: You are not logged in to trixd: this account may not sign in to trixd '
+        '(peercred socket /run/trixd/peercred.sock) and no trixd ini is readable')
+
+
+def test_a_login_at_the_prompt_is_used_without_asking_the_refusing_socket_again(files, refusing_socket, monkeypatch):
+    token = a_token(600, 'not-' + ME)
+    monkeypatch.setattr(trixd_client, 'sign_in', lambda base, verify, username, password: token)
+    trixd_client.login('not-' + ME, 'a long passphrase', trixd_client._typed(''))
+    tile = trixd_client.Trixd()
+    assert token_of(tile) == token
+    assert (tile.source, refusing_socket) == (trixd_client.PERSON, [])
+
+
+def test_a_busy_socket_is_not_a_refusal_and_the_next_source_is_not_tried(files, monkeypatch):
+    write_ini(files['config'], 'localhost:7071', username='trixd', password='a long passphrase')
+
+    def busy(path):
+        raise trixd_client.Busy('trixd is busy signing others in; try again')
+    monkeypatch.setattr(trixd_client, '_listening', lambda path: True)
+    monkeypatch.setattr(trixd_client, '_peercred', busy)
+    monkeypatch.setattr(trixd_client, 'sign_in', lambda *sent: pytest.fail('the OnDemand account was tried'))
+    with pytest.raises(trixd_client.Busy):
+        trixd_client.Trixd().token()
 
 
 # ── tokens ──────────────────────────────────────────────────────────────
 
 def test_a_cached_token_is_used_until_its_expiry(files):
     os.makedirs(files['dir'])
-    cache = trixd_client.token_file(trixd_client.PERSON)
-    write_ini(files['person'], 'localhost:7071')
+    cache = files['token']
+    write_ini(files['person'], 'localhost:7071', username='carol')
     token = a_token(600)
     with open(cache, 'w', encoding='utf-8') as handle:
         handle.write(token)
@@ -127,6 +226,20 @@ def test_a_cached_token_is_used_until_its_expiry(files):
         handle.write(a_token(-60))
     with pytest.raises(trixd_client.Refused, match='Your trixd login has expired; log in again'):
         trixd_client.Trixd().token()
+
+
+def test_a_name_trixd_spells_in_another_case_is_the_same_account(files, monkeypatch):
+    write_ini(files['person'], 'localhost:7071', username='Carol')
+    os.makedirs(files['dir'], exist_ok=True)
+    token = a_token(600, 'carol')
+    with open(files['token'], 'w', encoding='utf-8') as handle:
+        handle.write(token)
+    assert token_of(trixd_client.Trixd()) == token
+    # and so for the socket's token after the person's own login ran out
+    os.remove(files['token'])
+    monkeypatch.setattr(trixd_client, '_listening', lambda path: True)
+    monkeypatch.setattr(trixd_client, '_peercred', lambda path: token)
+    assert token_of(trixd_client.Trixd()) == token
 
 
 def test_without_any_account_the_reason_names_what_was_looked_for(files):
@@ -139,7 +252,7 @@ def test_without_any_account_the_reason_names_what_was_looked_for(files):
 def test_a_cached_login_trixd_no_longer_takes_is_dropped(files):
     os.makedirs(files['dir'])
     write_ini(files['person'], 'localhost:7071')
-    cache = trixd_client.token_file(trixd_client.PERSON)
+    cache = files['token']
     with open(cache, 'w', encoding='utf-8') as handle:
         handle.write(a_token(600))
     with pytest.raises(trixd_client.Refused, match='trixd no longer takes your login; log in again'):
@@ -149,27 +262,27 @@ def test_a_cached_login_trixd_no_longer_takes_is_dropped(files):
         trixd_client.Trixd().token()
 
 
-def test_after_a_dropped_token_the_order_starts_again_at_peercred(files, monkeypatch):
+def test_after_a_dropped_token_the_order_starts_again(files, monkeypatch):
     os.makedirs(files['dir'])
-    write_ini(files['person'], 'localhost:7071')
-    cache = trixd_client.token_file(trixd_client.PERSON)
+    write_ini(files['config'], 'localhost:7071', username='trixd', password='a long passphrase')
+    cache = files['token']
     with open(cache, 'w', encoding='utf-8') as handle:
-        handle.write(a_token(600))
+        handle.write(a_token(600, 'trixd'))
     tile = trixd_client.Trixd()
-    assert tile.source == trixd_client.PERSON
-    from_the_socket = a_token(900)
+    assert tile.source == trixd_client.CONFIG
+    from_the_socket = a_token(900, ME)
     monkeypatch.setattr(trixd_client, '_listening', lambda path: True)
     monkeypatch.setattr(trixd_client, '_peercred', lambda path: from_the_socket)
     assert tile.token(fresh=True) == from_the_socket
     assert tile.source == trixd_client.PEERCRED
-    assert not os.path.exists(cache)
+    # one token file: the socket's has taken the dropped one's place
+    assert os.path.exists(cache) and open(cache, encoding='utf-8').read() == from_the_socket
 
 
 def test_a_cached_peercred_token_trixd_no_longer_takes_is_replaced_from_the_socket(files, monkeypatch):
     os.makedirs(files['dir'])
-    cache = trixd_client.token_file(trixd_client.PEERCRED)
-    assert os.path.basename(cache) == 'token.peercred'
-    cached, from_the_socket = a_token(600), a_token(900)
+    cache = files['token']
+    cached, from_the_socket = a_token(600, ME), a_token(900, ME)
     with open(cache, 'w', encoding='utf-8') as handle:
         handle.write(cached)
     monkeypatch.setattr(trixd_client, '_listening', lambda path: True)
@@ -181,14 +294,37 @@ def test_a_cached_peercred_token_trixd_no_longer_takes_is_replaced_from_the_sock
         assert handle.read() == from_the_socket
 
 
-def test_the_ondemand_accounts_token_never_goes_into_the_persons_own_cache(files, monkeypatch):
+def test_one_token_file_whichever_source_signed_in(files, monkeypatch):
     write_ini(files['config'], 'controller:7070', username='trixd', password='a long passphrase')
-    token = a_token(600)
+    token = a_token(600, 'trixd')
     monkeypatch.setattr(trixd_client, 'sign_in', lambda base, verify, username, password: token)
     tile = trixd_client.Trixd()
     assert (tile.source, tile.token()) == (trixd_client.CONFIG, token)
-    assert os.path.exists(trixd_client.token_file(trixd_client.CONFIG))
-    assert not os.path.exists(trixd_client.token_file(trixd_client.PERSON))
+    # as the luna command line keeps a login: one ini, one token, nothing else
+    assert os.listdir(files['dir'].parent) == ['.trixd'] and os.listdir(files['dir']) == ['token']
+
+
+def test_a_cached_token_of_the_account_chosen_is_used_whichever_source_wrote_it(files, monkeypatch):
+    write_ini(files['config'], 'controller:7070', username='trixd', password='a long passphrase')
+    os.makedirs(files['dir'])
+    cached, signed = a_token(600, 'trixd'), []
+    with open(files['token'], 'w', encoding='utf-8') as handle:
+        handle.write(cached)
+    monkeypatch.setattr(trixd_client, 'sign_in', lambda base, verify, username, password:
+                        signed.append(username) or a_token(900, 'trixd'))
+    assert (trixd_client.Trixd().token(), signed) == (cached, [])
+
+
+def test_a_cached_token_of_another_account_is_replaced_by_a_new_sign_in(files, monkeypatch):
+    os.makedirs(files['dir'])
+    with open(files['token'], 'w', encoding='utf-8') as handle:
+        handle.write(a_token(600, 'not-' + ME))
+    from_the_socket = a_token(900, ME)
+    monkeypatch.setattr(trixd_client, '_listening', lambda path: True)
+    monkeypatch.setattr(trixd_client, '_peercred', lambda path: from_the_socket)
+    assert trixd_client.Trixd().token() == from_the_socket
+    with open(files['token'], encoding='utf-8') as handle:
+        assert handle.read() == from_the_socket
 
 
 def test_a_login_keeps_the_address_and_the_name_and_never_the_password(files, monkeypatch):
@@ -202,7 +338,7 @@ def test_a_login_keeps_the_address_and_the_name_and_never_the_password(files, mo
     assert 'username = carol' in ini and 'endpoint = controller:7071' in ini
     if os.name == 'posix':
         assert stat.S_IMODE(os.stat(files['person']).st_mode) == 0o600
-        assert stat.S_IMODE(os.stat(trixd_client.token_file(trixd_client.PERSON)).st_mode) == 0o600
+        assert stat.S_IMODE(os.stat(files['token']).st_mode) == 0o600
 
 
 def test_a_refused_login_leaves_the_files_as_they_were(files, monkeypatch):
@@ -215,7 +351,7 @@ def test_a_refused_login_leaves_the_files_as_they_were(files, monkeypatch):
     with pytest.raises(trixd_client.Refused, match='Invalid credentials'):
         trixd_client.login('carol', 'wrong', trixd_client._typed(''))
     assert files['person'].read_text(encoding='utf-8') == before
-    assert not os.path.exists(trixd_client.token_file(trixd_client.PERSON))
+    assert not os.path.exists(files['token'])
 
 
 def test_an_address_typed_at_the_prompt(files):
@@ -225,7 +361,8 @@ def test_an_address_typed_at_the_prompt(files):
     assert trixd_client.tried(trixd_client._typed('ctl:7070')).startswith(
         'trixd address https://ctl:7070 (as typed at the prompt), ')
     assert (trixd_client._typed('ctl:7071')['protocol'], trixd_client._typed('ctl:7071')['endpoint']) == ('https', 'ctl:7071')
-    assert (trixd_client._typed('http://ctl:7071/')['protocol'], trixd_client._typed('http://ctl:7071/')['endpoint']) == ('http', 'ctl:7071')
+    # host:port only, as luna access login asks: a URL is not taken apart
+    assert trixd_client._typed('http://ctl:7071')['protocol'] == 'https'
 
 
 # ── trixd busy, or not answering ────────────────────────────────────────
@@ -251,6 +388,15 @@ def test_an_account_the_socket_refuses_is_a_refusal_with_trixds_message(socket_s
     with pytest.raises(trixd_client.Refused, match='this account may not sign in to trixd') as raised:
         trixd_client._peercred('/run/trixd/peercred.sock')
     assert not isinstance(raised.value, trixd_client.Unanswered)
+
+
+def test_only_a_401_from_the_socket_goes_on_to_the_next_source(files, socket_says, monkeypatch):
+    write_ini(files['config'], 'localhost:7071', username='trixd', password='a long passphrase')
+    monkeypatch.setattr(trixd_client, '_listening', lambda path: True)
+    monkeypatch.setattr(trixd_client, 'sign_in', lambda *sent: pytest.fail('the OnDemand account was tried'))
+    socket_says(500, {'message': 'trixd failed'})
+    with pytest.raises(trixd_client.Refused, match='trixd failed'):
+        trixd_client.Trixd().token()
 
 
 @pytest.mark.parametrize('said', ['trixd is busy signing others in; try again',
@@ -302,9 +448,9 @@ def test_a_login_that_cannot_be_kept_is_a_refusal_with_the_reason(files, monkeyp
 
 
 def test_an_address_from_an_ini_is_named_with_its_file(files):
-    write_ini(files['config'], 'controller:7070', protocol='https', socket='/run/moved.sock')
+    write_ini(files['config'], 'controller:7070', protocol='https')
     assert trixd_client.tried(trixd_client.place()) == (
-        f"trixd address https://controller:7070 (from {files['config']}), peercred socket /run/moved.sock")
+        f"trixd address https://controller:7070 (from {files['config']}), peercred socket /run/trixd/peercred.sock")
 
 
 # ── a token trixd no longer takes ───────────────────────────────────────

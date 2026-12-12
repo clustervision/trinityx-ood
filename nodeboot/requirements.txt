@@ -3,3 +3,4 @@ pip==23.2.1
 setuptools==51.0.0
 pexpect==4.9.0
 requests==2.29.0
+PyJWT==2.8.0

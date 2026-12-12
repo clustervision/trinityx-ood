@@ -96,6 +96,23 @@ def test_the_form_says_which_role_trixd_applies_when_a_group_gives_more(client, 
     assert 'trixd applies manager, the rest by group.' in page
 
 
+def test_the_form_says_no_role_is_applied_to_a_disabled_user(client, trixd):
+    trixd.disabled.add('carol')
+    page = client.get('/modal/users/update/carol').get_data(as_text=True)
+    assert '<option value="reader" selected>' in page
+    assert 'the rest by group' not in page
+    assert "trixd applies no role to a disabled user. This sets the user's own role." in page
+
+
+def test_a_role_change_lists_trixds_users_once(client, trixd, monkeypatch):
+    asked, call = [], trixd.call
+    monkeypatch.setattr(trixd, 'call', lambda method, path, body=None:
+                        asked.append((method, path)) or call(method, path, body))
+    answer = client.post('/action/users/carol/_update', json={'uid': 'carol', 'role': 'operator'})
+    assert answer.status_code == 200 and trixd.roles['carol'] == 'operator'
+    assert asked.count(('GET', 'identity/users')) == 1
+
+
 def test_a_stored_role_the_form_does_not_offer_is_kept_on_a_save(client, trixd):
     trixd.roles['carol'] = 'node'
     page = client.get('/modal/users/update/carol').get_data(as_text=True)
@@ -574,7 +591,7 @@ def test_an_expired_own_login_shows_the_prompt(client, source, monkeypatch):
     source['source'] = trixd_client.PERSON
 
     def expired(self, fresh=False):
-        raise trixd_client.Refused('Your trixd login has expired; log in again')
+        raise trixd_client.NotLoggedIn('Your trixd login has expired; log in again')
     monkeypatch.setattr(trixd_client.Trixd, 'token', expired)
     answer = client.get('/', headers=HTML)
     assert answer.status_code == 401
