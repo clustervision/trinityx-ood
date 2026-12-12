@@ -205,8 +205,8 @@ class Rest():
             except (jwt.exceptions.DecodeError, jwt.exceptions.MissingRequiredClaimError):
                 self.logger.debug('Token Decode Error, Getting New Token.')
                 response = self.token()
-            except jwt.exceptions.ExpiredSignatureError:
-                self.logger.debug('Expired Signature Error, Getting New Token.')
+            except jwt.exceptions.PyJWTError:
+                self.logger.debug('Token Expired Or Not Usable, Getting New Token.')
                 response = self.token()
         else:
             response = self.token()
