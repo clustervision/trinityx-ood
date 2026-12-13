@@ -391,7 +391,9 @@ def roles():
     rows = [{'kind': 'user', 'name': user, 'role': role, 'usergroup': usergroup['name']}
             for usergroup in usergroups or [] for user, role in usergroup['members'].items()]
     members = {row['name'] for row in rows}
-    alone = {user: stored for user, (stored, _) in (held or {}).items() if stored != NO_ROLE}
+    # trixd's own accounts hold roles it gives nobody here: not listed, so not changed here
+    alone = {user: stored for user, (stored, _) in (held or {}).items()
+             if stored in handler.roles and stored != NO_ROLE}
     alone.update({user: alone.get(user, '') for user in sorted(administrators or ())})
     rows += [{'kind': 'user', 'name': user, 'role': role, 'usergroup': ''}
              for user, role in alone.items() if user not in members]
@@ -423,13 +425,16 @@ def trixd_follows(name: str, given: str = NO_ROLE) -> str:
     Writes the role trixd gets for a user: the highest it has among the role just given
     and the roles the user holds in Luna. Where Luna does not show every usergroup, one
     it hides may hold a higher role, so the trixd role is raised or kept, never lowered;
-    the sentence returned says when it was kept for that.
+    the sentence returned says when it was kept for that. A stored role that is not one
+    given here belongs to an account of trixd's own and is refused, never written over.
     """
     stored = handler.stored_role(name)
+    if stored not in handler.roles:
+        raise Invalid(f'The trixd role of {name}, {stored}, is not one given here; it was left as it is')
     usergroups, hidden = shown(access.usergroups)
     held = [usergroup['members'].get(name) for usergroup in usergroups or []] + [given, NO_ROLE]
     role = max((role for role in held if role in handler.roles), key=handler.roles.index)
-    if hidden and (stored not in handler.roles or handler.roles.index(stored) > handler.roles.index(role)):
+    if hidden and handler.roles.index(stored) > handler.roles.index(role):
         return f'The trixd role of {name} was left as it is, {stored}: Luna does not show you every usergroup {name} may be in'
     handler.update('users', name, {'role': role}, stored)
     return ''

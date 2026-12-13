@@ -531,6 +531,48 @@ def test_a_stored_role_trixd_does_not_offer_is_kept_while_luna_hides_usergroups(
     assert luna.trixd.roles['carol'] == 'node' and luna.trixd.writes == []
 
 
+@pytest.fixture
+def own_accounts(luna):
+    """trixd's own accounts, as its users listing carries them: the ini account and the node account."""
+    luna.trixd.roles.update({'trixd': 'rootus', 'trixd-node': 'node'})
+    return dict(luna.trixd.roles)
+
+
+def test_trixds_own_accounts_are_not_rows_of_the_roles_tab(client, luna, own_accounts):
+    luna.trixd.roles['dave'] = 'operator'
+    rows = client.get('/roles').get_json()['rows']
+    assert [row['name'] for row in rows] == ['carol', 'dave']
+    assert [user['uid'] for user in client.get('/users').get_json()] == ['carol']
+    page = client.get('/roles/modal').get_data(as_text=True)
+    assert 'trixd-node' not in page and 'rootus' not in page
+
+
+@pytest.mark.parametrize('name', ['trixd', 'trixd-node'])
+@pytest.mark.parametrize('sent', [{}, {'usergroup': 'physics'}, {'administrator': True}])
+def test_a_remove_posted_for_one_of_trixds_own_accounts_changes_nothing(client, luna, own_accounts, name, sent):
+    before = (dict(luna.usergroups['physics']['members']), dict(luna.users))
+    answer = client.post('/roles/action/_remove', json={'kind': 'user', 'name': name, 'usergroup': '', **sent})
+    assert luna.trixd.roles == own_accounts and luna.trixd.writes == []
+    assert (luna.usergroups['physics']['members'], luna.users) == before
+    assert answer.status_code >= 400
+    assert 'is not one given here' in answer.get_json()['message']
+
+
+@pytest.mark.parametrize('name', ['trixd', 'trixd-node'])
+def test_a_role_posted_for_one_of_trixds_own_accounts_changes_nothing(client, luna, own_accounts, name):
+    answer = assign(client, name=name, role='reader')
+    assert luna.trixd.roles == own_accounts and luna.trixd.writes == [] and luna.writes == []
+    assert answer.status_code == 404
+
+
+def test_a_person_holding_a_role_not_given_here_keeps_it_when_given_another(client, luna):
+    luna.trixd.roles['carol'] = 'rootus'
+    answer = assign(client, name='carol', role='manager')
+    assert luna.trixd.roles['carol'] == 'rootus' and luna.trixd.writes == []
+    assert luna.usergroups['physics']['members'] == {'carol': 'manager'}
+    assert 'Not written to trixd: The trixd role of carol, rootus, is not one given here' in answer.get_json()['message']
+
+
 def test_removing_a_users_role_takes_the_membership_sets_trixd_to_none_and_keeps_the_luna_user(client, luna, order):
     answer = client.post('/roles/action/_remove', json={'kind': 'user', 'name': 'carol', 'role': 'reader',
                                                        'usergroup': 'physics'})
