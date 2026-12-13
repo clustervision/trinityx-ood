@@ -30,6 +30,19 @@ function renderRole(cell, formatterParams) {
     }
     return shown.html();
 }
+function renderGroups(cell, formatterParams) {
+    // the user's own group says nothing here; the edit dialog lists them all
+    var own = cell.getData().uid;
+    var groups = (cell.getValue() || []).filter(function (group) { return group != own; });
+    if (!groups.length) {
+        return "<span class='text-muted'>-</span>";
+    }
+    var shown = $('<span>').text(groups[0]);
+    if (groups.length > 1) {
+        shown.append(' ').append($("<span class='badge badge-light border'>").attr('title', groups.join(', ')).text('+'));
+    }
+    return shown.html();
+}
 
 function renderNewGroupButton(cell, formatterParams) {
     return "<button class='btn btn-primary' onclick='handle_new_button(\"groups\")'>Add new Group</button>"
@@ -98,6 +111,30 @@ function refreshTables() {
     // (member lists, auto-removed personal groups), so always reload both
     tables['users'].setData(currentUrl + 'users');
     tables['groups'].setData(currentUrl + 'groups');
+}
+
+function listNotLoaded(target) {
+    return function (error) {
+        error.text().then(errorMessage => {
+            if (error.status != 403) {
+                displayAlert('danger', "Data load error " + error.status + ": " + error.statusText + " - " + errorMessage);
+                return;
+            }
+            // refused: no tab rather than an empty one; with no tab left, the first refusal's own reason
+            var tab = $('#' + target + '-tab');
+            tab.parent().hide();
+            $('#' + target).removeClass('show active');
+            if (!$('#refused').text()) {
+                $('#refused').text(JSON.parse(errorMessage).message);
+            }
+            var left = $('#myTab a.nav-link:visible');
+            $('#refused').toggleClass('d-none', left.length > 0);
+            $('#myTab').toggle(left.length > 0);
+            if (tab.hasClass('active')) {
+                left.first().tab('show');
+            }
+        });
+    };
 }
 
 function handle_new_button(target) {
@@ -181,13 +218,13 @@ window.onload = function () {
         ajaxURL: currentUrl + '/users',
         columns: [
             { formatter:"responsiveCollapse", width:"10%", hozAlign:"center", headerSort:false},
-            { title: "Name", field: "uid", sorter:"string", width:"40%", responsive: 0},
+            { title: "Name", field: "uid", sorter:"string", width:"20%", responsive: 0},
             { title: "UID", field: "uidNumber", sorter: "string",width:"10%", responsive: 0},
+            { title: "Groups", field: "memberOf", formatter: renderGroups, headerSort: false, width:"20%", responsive: 0},
             { title: "Actions", field: "actions", formatter: "html", width: 200, align: "center",width:"40%", responsive: 0, formatter: renderUserButtons },
             { title: "GID", field: "gidNumber", sorter: "string", responsive: 1},
             { title: "Home", field: "homeDirectory", sorter: "string", responsive: 1},
             { title: "Shell", field: "loginShell", sorter: "string", responsive: 1},
-            { title: "Groups", field: "memberOf", sorter: "string", responsive: 1},
             { title: "Password", field: "passwordState", sorter: "string", responsive: 1},
             { title: "trixd role", field: "effective", sorter: "string", formatter: renderRole, responsive: 1},
             { title: "Common Name", field: "cn", sorter: "string", responsive: 1},
@@ -230,17 +267,8 @@ window.onload = function () {
     });
 
 
-    tables['users'].on("dataLoadError", function(error){
-        error.text().then(errorMessage => {
-            displayAlert('danger', "Data load error " + error.status + ": " + error.statusText + " - " + errorMessage);
-        });
-    });
-
-    tables['groups'].on("dataLoadError", function(error){
-        error.text().then(errorMessage => {
-            displayAlert('danger', "Data load error " + error.status + ": " + error.statusText + " - " + errorMessage);
-        });
-    });
+    tables['users'].on("dataLoadError", listNotLoaded('users'));
+    tables['groups'].on("dataLoadError", listNotLoaded('groups'));
 
     $("#new-user-wrapper").html(renderNewUserButton());
     $("#new-group-wrapper").html(renderNewGroupButton());
