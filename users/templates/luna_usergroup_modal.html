@@ -12,45 +12,21 @@
   </div>
   <div class="form-group form-check">
     <input type="checkbox" class="form-check-input" id="usergroup-hardware" {{ 'checked' if item.get('hardware') }}>
-    <label class="form-check-label" for="usergroup-hardware">Hardware: its admins and managers may create nodes and hardware setups</label>
+    <label class="form-check-label" for="usergroup-hardware"><b>Luna</b> hardware: its admins and managers may create nodes and hardware setups</label>
   </div>
-  <label>Members</label>
+  {% if mode == 'update' %}
+  <label>Members (read-only)</label>
   <table class="table table-sm" id="usergroup-members">
-    <thead><tr><th>User</th><th>Role</th><th></th></tr></thead>
+    <thead><tr><th>Name</th><th>User or group</th><th>Role</th></tr></thead>
     <tbody>
       {% for user, role in members|dictsort %}
-      <tr data-user="{{ user }}">
-        <td>{{ user }}</td>
-        <td>
-          <select class="form-control form-control-sm member-role">
-            {% for choice in roles %}
-            <option value="{{ choice }}" {{ 'selected' if choice == role }}>{{ choice }}</option>
-            {% endfor %}
-          </select>
-        </td>
-        <td><button type="button" class="btn btn-sm btn-outline-danger" onclick="removeUsergroupMember(this)">Remove</button></td>
-      </tr>
+      <tr><td>{{ user }}</td><td>user</td><td>{{ role }}</td></tr>
+      {% endfor %}
+      {% for entry in groups %}
+      <tr><td>{{ entry.external_group }}</td><td>directory group</td><td>{{ entry.role }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
-  <div class="form-row align-items-center">
-    <div class="col-auto">
-      <select class="form-control form-control-sm" id="new-member">
-        {% for user in candidates if user not in members %}
-        <option value="{{ user }}">{{ user }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="col-auto">
-      <select class="form-control form-control-sm" id="new-member-role">
-        {% for choice in roles %}
-        <option value="{{ choice }}" {{ 'selected' if loop.last }}>{{ choice }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="col-auto">
-      <button type="button" class="btn btn-sm btn-outline-primary" onclick="addUsergroupMember()">Add member</button>
-    </div>
-  </div>
-  <small class="form-text text-muted">A person who is not a Luna user yet is made one when added.</small>
+  {% endif %}
+  <small class="form-text text-muted">Members and their roles are given on the Roles tab, so trixd and Luna stay the same.</small>
 </form>

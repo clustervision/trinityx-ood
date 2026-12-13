@@ -16,14 +16,14 @@ function renderUserButtons(cell, formatterParams) {
     return renderUpdateUserButton(cell, formatterParams) + " " + renderDeleteUserButton(cell, formatterParams)
 }
 function renderRole(cell, formatterParams) {
-    // the role trixd applies; the role stored for the user, which the form changes, when it is lower
+    // the role trixd applies; the role stored for the user, given on the Roles tab, when it is lower
     var user = cell.getData();
     var shown = $('<span>').text(user.effective || user.role || '');
     var note = '';
     if (!user.effective) {
         note = '(stored; this trixd does not say which role it applies)';
     } else if (user.role && user.role !== user.effective) {
-        note = '(own: ' + user.role + (user.effective === 'none' ? ', not applied: disabled)' : ', the rest by group)');
+        note = '(own: ' + user.role + (user.effective === trixdRoles[0] ? ', not applied: disabled)' : ', the rest by group)');
     }
     if (note) {
         shown.append(' ').append($('<span class="text-muted">').text(note));
@@ -68,6 +68,23 @@ function renderUsergroupButtons(cell, formatterParams) {
 function renderMembers(cell, formatterParams) {
     var members = cell.getValue() || {};
     return Object.keys(members).sort().map(function (user) { return user + " (" + members[user] + ")" }).join(", ");
+}
+function renderNewRoleButton(cell, formatterParams) {
+    return "<button class='btn btn-primary' onclick='roleDialog(\"create\")'>Assign role</button>"
+}
+function renderRoleButtons(cell, formatterParams) {
+    return "<button class='btn btn-primary' data-mode='update'>Change</button> <button class='btn btn-danger' data-mode='remove'>Remove</button>"
+}
+function renderRoleKind(cell, formatterParams) {
+    return cell.getValue() == 'user' ? 'user' : '<b>Luna</b> directory group';
+}
+function renderHeldRole(cell, formatterParams) {
+    // a role trixd does not have is held in a Luna usergroup only
+    if (!cell.getValue()) {
+        return "<span class='text-muted'>-</span>";
+    }
+    var role = $('<span>').text(cell.getValue());
+    return (trixdRoles.indexOf(cell.getValue()) < 0 ? '<b>Luna</b> group ' : '') + role.html();
 }
 function renderModalHeader(target, mode, name) {
     var text;
@@ -124,6 +141,7 @@ var tabTables = {
     users: ['users', 'groups'],
     groups: ['users', 'groups'],
     usergroups: ['usergroups'],
+    roles: ['roles'],
 };
 function refreshTables(tab) {
     tab = tab || $('#myTab a.nav-link.active').attr('aria-controls') || 'users';
@@ -160,6 +178,8 @@ function postLunaAction(url, formdata) {
             displayAlert('success', data.message);
         },
         error: function (request) {
+            // closed, so the reason on the page behind it is seen
+            $('#modal').modal('hide');
             message = JSON.parse(request.responseText).message
             displayAlert('danger', message);
             // the tables show what a change that stopped halfway did, or that the name is gone
@@ -181,42 +201,62 @@ function loadUsergroupModal(mode, name) {
     loadLunaModal(url, header, footer);
 }
 
-function addUsergroupMember() {
-    var user = $('#new-member').val();
-    if (!user) {
-        return;
-    }
-    var role = $('#new-member-role').val();
-    var select = $('#new-member-role').clone().removeAttr('id').addClass('member-role').val(role);
-    var row = $('<tr>').attr('data-user', user)
-        .append($('<td>').text(user))
-        .append($('<td>').append(select))
-        .append($('<td>').html('<button type="button" class="btn btn-sm btn-outline-danger" onclick="removeUsergroupMember(this)">Remove</button>'));
-    $('#usergroup-members tbody').append(row);
-    $('#new-member option[value="' + user + '"]').remove();
-}
-
-function removeUsergroupMember(button) {
-    var row = $(button).closest('tr');
-    var user = row.attr('data-user');
-    $('#new-member').append($('<option>').val(user).text(user));
-    row.remove();
-}
-
 function handleUsergroupSubmit(mode, name) {
-    var members = {};
-    $('#usergroup-members tbody tr').each(function () {
-        members[$(this).attr('data-user')] = $(this).find('select.member-role').val();
-    });
     var formdata = {
         'name': $('#usergroup-name').val(),
         'comment': $('#usergroup-comment').val(),
-        'hardware': $('#usergroup-hardware').is(':checked'),
-        'members': members
+        'hardware': $('#usergroup-hardware').is(':checked')
     };
     var url = (mode == 'create') ? currentUrl + 'luna/action/usergroups/_create'
                                  : currentUrl + 'luna/action/usergroups/' + name + '/_update';
     postLunaAction(url, formdata);
+}
+
+function roleDialog(mode, row) {
+    if (mode == 'remove') {
+        var asked = $('<span>').text('Remove ' + (row.role ? 'the role ' + row.role : 'the Luna administrator rights') + ' of ' + row.name + (row.usergroup ? ' in usergroup ' + row.usergroup : '') + '?');
+        displayModal('Removing a role', asked.html(), '<button type="button" class="btn btn-danger" id="role-remove">Remove</button>');
+        $('#role-remove').on('click', function () { postLunaAction(currentUrl + 'roles/action/_remove', row); });
+        return;
+    }
+    loadLunaModal(currentUrl + 'roles/modal?' + $.param(row || {}), row ? 'Changing the role of ' + row.name : 'Assigning a role',
+        '<button type="button" class="btn btn-primary" onclick="handleRoleSubmit()">' + (row ? 'Change' : 'Assign') + '</button>');
+}
+
+function chosenRole() {
+    var kind = $('#modal-form input[name="role-kind"]:checked').val();
+    var chosen = {
+        'kind': kind,
+        'name': $('#modal-form [data-kind="' + kind + '"] .role-name').val(),
+        'role': $('#role-role').val(),
+        'usergroup': $('#role-usergroup').val(),
+        'was': $('#modal-form').attr('data-was'),
+        'source': $('#modal-form').attr('data-source')
+    };
+    // Luna's administrator rights are sent only when the box was changed, so giving a role asks nothing about them
+    var box = $('#role-administrator')[0];
+    if (box && box.checked != box.defaultChecked) {
+        chosen.administrator = box.checked;
+    }
+    return chosen;
+}
+
+function describeRole() {
+    // what a submit would write, for the kind, name, role and usergroup as they are now
+    var chosen = chosenRole();
+    $('#modal-form [data-kind]').each(function () { $(this).toggle($(this).attr('data-kind') == chosen.kind); });
+    $('#modal-form .says-name').text(chosen.name);
+    $('#modal-form .says-role').text(chosen.role);
+    $('#modal-form .says-usergroup').text(chosen.usergroup || '');
+    var lunaOnly = !chosen.role || $('#role-role option:selected').is('[data-luna]');
+    $('#modal-form .role-in-trixd').toggle(!lunaOnly);
+    $('#modal-form .role-in-luna-only').toggle(lunaOnly);
+    $('#modal-form .role-given').toggle(!!chosen.role);
+    $('#modal-form .role-administrator').toggle('administrator' in chosen);
+}
+
+function handleRoleSubmit() {
+    postLunaAction(currentUrl + 'roles/action/_assign', chosenRole());
 }
 
 function listNotLoaded(target) {
@@ -287,7 +327,6 @@ function handleSubmitButton(target, name, mode) {
         $('#modal-form select.form-entry option:selected').each(function () {
             formdata['memberOf'].push($(this).val());
         })
-        formdata['role'] = $('#role-select').val();
     }
 
     if (mode == 'update') {
@@ -307,6 +346,7 @@ function handleSubmitButton(target, name, mode) {
             displayAlert(data.warning ? 'warning' : 'success', data.message);
         },
         error: function (request) {
+            $('#modal').modal('hide');
             message = JSON.parse(request.responseText).message
             displayAlert('danger', message);
             // the tables show what a change that stopped halfway did, or that the name is gone
@@ -329,12 +369,12 @@ window.onload = function () {
             { title: "Name", field: "uid", sorter:"string", width:"20%", responsive: 0},
             { title: "UID", field: "uidNumber", sorter: "string",width:"10%", responsive: 0},
             { title: "Groups", field: "memberOf", formatter: renderGroups, headerSort: false, width:"20%", responsive: 0},
-            { title: "Actions", field: "actions", formatter: "html", width: 200, align: "center",width:"40%", responsive: 0, formatter: renderUserButtons },
+            { title: "Role", field: "effective", sorter: "string", formatter: renderRole, width:"20%", responsive: 0},
+            { title: "Actions", field: "actions", formatter: "html", width: 200, align: "center",width:"20%", responsive: 0, formatter: renderUserButtons },
             { title: "GID", field: "gidNumber", sorter: "string", responsive: 1},
             { title: "Home", field: "homeDirectory", sorter: "string", responsive: 1},
             { title: "Shell", field: "loginShell", sorter: "string", responsive: 1},
             { title: "Password", field: "passwordState", sorter: "string", responsive: 1},
-            { title: "trixd role", field: "effective", sorter: "string", formatter: renderRole, responsive: 1},
             { title: "Common Name", field: "cn", sorter: "string", responsive: 1},
             { title: "Given Name", field: "givenName", sorter: "string", responsive: 1},
             { title: "Surname", field: "sn", sorter: "string", responsive: 1},
@@ -378,14 +418,15 @@ window.onload = function () {
     tables['users'].on("dataLoadError", listNotLoaded('users'));
     tables['groups'].on("dataLoadError", listNotLoaded('groups'));
 
-    // the Luna tab: loaded when opened
+    // loaded with the page, as every list is: a tab Luna refuses is hidden before it is opened
     tables['usergroups'] = new Tabulator("#usergroups-table", {
+        ajaxURL: currentUrl + 'usergroups',
         columns: [
             { formatter:"responsiveCollapse", width:"10%", hozAlign:"center", headerSort:false},
-            { title: "Name", field: "name", sorter:"string", width:"30%", responsive: 0},
-            { title: "Hardware", field: "hardware", formatter: "tickCross", width:"10%", responsive: 0},
-            { title: "Actions", field: "actions", formatter: renderUsergroupButtons, width:"50%", responsive: 0},
-            { title: "Members", field: "members", formatter: renderMembers, responsive: 1},
+            { title: "Name", field: "name", sorter:"string", width:"20%", responsive: 0},
+            { title: "<b>Luna</b> hardware", field: "hardware", formatter: "tickCross", formatterParams: {allowEmpty: true}, width:"15%", responsive: 0},
+            { title: "Members and roles", field: "members", formatter: renderMembers, headerSort: false, width:"30%", responsive: 0},
+            { title: "Actions", field: "actions", formatter: renderUsergroupButtons, width:"25%", responsive: 0},
             { title: "Comment", field: "comment", sorter: "string", responsive: 1},
         ],
         layout: "fitData",
@@ -399,12 +440,43 @@ window.onload = function () {
         responsiveLayoutCollapseStartOpen:false,
     });
 
-    tables['usergroups'].on("dataLoadError", function(error){
-        error.text().then(errorMessage => {
-            displayAlert('danger', "Data load error " + error.status + ": " + error.statusText + " - " + errorMessage);
-        });
-    });
+    tables['usergroups'].on("dataLoadError", listNotLoaded('usergroups'));
     $("#new-usergroup-wrapper").html(renderNewUsergroupButton());
+
+    tables['roles'] = new Tabulator("#roles-table", {
+        ajaxURL: currentUrl + 'roles',
+        ajaxResponse: function (url, params, response) {
+            // what a daemon refused is not in the rows, and is not listed either
+            $('#roles-refused').text(response.refused.length ? 'Shown: what trixd and Luna let you manage. Others are not listed.' : '');
+            return response.rows;
+        },
+        columns: [
+            { title: "Name", field: "name", sorter:"string", width:"20%"},
+            { title: "User or group", field: "kind", formatter: renderRoleKind, width:"17%"},
+            { title: "Role", field: "role", formatter: renderHeldRole, width:"13%"},
+            { title: "Luna usergroup", field: "usergroup", sorter:"string", width:"15%"},
+            { title: "<b>Luna</b> administrator", field: "administrator", formatter: function (cell) { return cell.getValue() ? 'yes' : ''; }, width:"17%"},
+            { title: "Actions", formatter: renderRoleButtons, headerSort: false, width:"18%",
+              cellClick: function (event, cell) {
+                  var mode = $(event.target).attr('data-mode');
+                  if (mode) {
+                      roleDialog(mode, cell.getData());
+                  }
+              } },
+        ],
+        layout: "fitData",
+        pagination: "local",
+        paginationSize: 10,
+        paginationSizeSelector: [10, 20, 50, 100],
+        initialSort: [
+            { column: "name", dir: "asc" },
+        ],
+    });
+    tables['roles'].on("dataLoadError", listNotLoaded('roles'));
+    $("#new-role-wrapper").html(renderNewRoleButton());
+    // the role form says what it would write, as it opens and as it is filled in
+    $('#modal').on('show.bs.modal', describeRole);
+    $(document).on('change input', '.role-form', describeRole);
 
     $("#new-user-wrapper").html(renderNewUserButton());
     $("#new-group-wrapper").html(renderNewGroupButton());

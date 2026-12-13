@@ -33,20 +33,6 @@
       {% endfor %}
     </ul>
     {% endif %}
-    {% elif field == 'role' %}
-    <select id="role-select" class="form-control" {{ 'disabled' if (mode=='show') }}>
-      {% for role in roles %}
-      <option value="{{role}}" {{'selected' if role == (item['role'] or roles[0])}}>{{role}}</option>
-      {% endfor %}
-      {# a role trixd stores that this form does not offer stays as it is unless another is chosen #}
-      {% if item['role'] and item['role'] not in roles %}
-      <option value="{{item['role']}}" selected>{{item['role']}}</option>
-      {% endif %}
-    </select>
-    {% if item['effective'] and item['effective'] != item['role'] %}
-    <small class="form-text text-muted">{% if item['effective'] == roles[0] %}trixd applies no role to a disabled user.{% else %}trixd applies {{item['effective']}}, the rest by group.{% endif %} This sets the user's own role.</small>
-    {% endif %}
-  </div>
     {% else %}
 
     <input 

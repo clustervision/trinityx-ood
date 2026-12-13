@@ -19,7 +19,8 @@
 
 """
 Luna's users and usergroups through trixd, as the signed-in person: usergroups with their
-members and roles, and the Luna user of a directory person. The same calls the luna command
+members and roles, the directory groups Luna gives a role, a user's administrator rights,
+and the Luna user of a directory person. The same calls the luna command
 line makes; Luna decides who may, and what it refuses is shown with its reason.
 """
 
@@ -31,7 +32,7 @@ __maintainer__  = 'Sumit Sharma'
 __email__       = 'sumit.sharma@clustervision.com'
 __status__      = 'Development'
 
-from constant import LUNA_DIRECTORY_SOURCES, LUNA_ROLES
+from constant import LUNA_ADMINISTRATOR, LUNA_DIRECTORY_SOURCES, LUNA_ROLES
 from trixd_client import Declined
 from trixd_requests import (
     HalfDone, Invalid, TrixdRequestHandler, get_error_message, named, reason_of, status_of,
@@ -116,12 +117,6 @@ class LunaAccessHandler():
 
     # ── users ───────────────────────────────────────────────────────────
 
-    def luna_users(self) -> list:
-        """
-        The users Luna knows, by name.
-        """
-        return sorted(self.read('config/user', 'user'))
-
     def new_users(self, names) -> list:
         """
         The changes that make Luna users of the names Luna does not know yet, so rights
@@ -131,21 +126,29 @@ class LunaAccessHandler():
         missing = []
         for name in dict.fromkeys(names):
             resp = self.ask(f'config/user/{named(name)}')
-            if resp.status_code == 200:
+            if resp.status_code in (200, 403):
+                # known, or not for this person to look up: the change itself is tried and Luna answers
                 continue
             if resp.status_code != 404:
                 raise Declined(f"Error {get_error_message(resp)} while looking up {name} in Luna, received status code {resp.status_code}", resp.status_code)
-            resp = self.trixd.call('GET', f'directory/users/{name}')
-            if resp.status_code == 404:
-                raise LookupError(f'User {name} is not available: Luna does not know it and the directory has no such person')
-            if resp.status_code != 200:
-                raise Declined(f"Error {get_error_message(resp)} while looking up {name} in the directory, received status code {resp.status_code}", resp.status_code)
+            self.in_directory(name)
             missing.append(name)
         if not missing:
             return []
         source = self.person_source()
         return [(f'config/user/{name}', {'config': {'user': {name: {'source': source}}}},
                  f'adding {name} to Luna') for name in missing]
+
+    def in_directory(self, name: str) -> None:
+        """
+        A role is for a person the directory has, and trixd says who that is: any other
+        name is refused before anything is changed.
+        """
+        resp = self.trixd.call('GET', f'directory/users/{named(name)}')
+        if resp.status_code == 404:
+            raise LookupError(f'User {name} is not available: the directory has no such person')
+        if resp.status_code != 200:
+            raise Declined(f"Error {get_error_message(resp)} while looking up {name} in the directory, received status code {resp.status_code}", resp.status_code)
 
     def person_source(self) -> str:
         """
@@ -166,18 +169,6 @@ class LunaAccessHandler():
         if resp.status_code != 200:
             raise Declined(f"Error {get_error_message(resp)} while asking Luna who you are, received status code {resp.status_code}", resp.status_code)
         return resp.json()
-
-    def ensure_user(self, name: str) -> str:
-        """
-        A directory person is made a Luna user, unless Luna knows them already. Where the
-        signed-in person is no directory person to Luna, nothing is made and the sentence
-        returned says why: Luna makes the user at their first sign-in.
-        """
-        try:
-            self.run(self.new_users([name]))
-        except NotFromDirectory as waits:
-            return str(waits)
-        return ''
 
     def remove_user(self, name: str) -> str:
         """
@@ -235,11 +226,30 @@ class LunaAccessHandler():
         return self.read(f'config/usergroup/{name}', 'usergroup',
                          f'The usergroup {name} no longer exists. The list has been refreshed.')[name]
 
+    def manageable(self) -> list:
+        """
+        The usergroups Luna shows the signed-in person. When it refuses the list: those of
+        their own whose members it lets them read, without comment or hardware flag. With
+        none of them readable the answer is Luna's refusal of the list.
+        """
+        try:
+            return self.usergroups()
+        except Declined as refused:
+            if refused.status != 403:
+                raise
+            shown = []
+            for name in self.whoami()['usergroups']:
+                resp = self.ask(f'config/usergroup/{name}/members')
+                if resp.status_code == 200:
+                    shown.append({'name': name, **resp.json()['config']['usergroup'][name]})
+            if not shown:
+                raise refused
+            return shown
+
     def save_usergroup(self, name: str, data: dict, create: bool = False) -> None:
         """
         Creates the usergroup, or changes what differs in one that is there; one that is
-        gone is not created again. Members come and go one at a time, as Luna takes them; a
-        member has to be a Luna user, so a directory person who is not one yet is made one.
+        gone is not created again. Its members are given on the Roles tab.
         """
         try:
             current = self.usergroup(name)
@@ -251,22 +261,75 @@ class LunaAccessHandler():
             raise Invalid(f'Usergroup {name} already exists')
         fields = {key: data[key] for key in ('comment', 'hardware')
                   if key in data and (current is None or data[key] != current.get(key))}
-        held = current['members'] if current else {}
-        wanted = data.get('members', held)
-        joining = {user: role for user, role in wanted.items() if held.get(user) != role}
-        changes = self.new_users(joining)
         if current is None or fields:
-            changes.append((f'config/usergroup/{name}', {'config': {'usergroup': {name: fields}}},
-                            f'saving usergroup {name}'))
-        changes += [(f'config/usergroup/{name}/members',
-                     {'config': {'usergroup': {name: {'username': user, 'role': role}}}},
-                     f'giving {user} the role {role} in usergroup {name}')
-                    for user, role in joining.items()]
-        changes += [(f'config/usergroup/{name}/members/_remove',
-                     {'config': {'usergroup': {name: {'username': user}}}},
-                     f'taking {user} out of usergroup {name}')
-                    for user in held if user not in wanted]
-        self.run(changes)
+            self.send(f'config/usergroup/{name}', {'config': {'usergroup': {name: fields}}},
+                      f'saving usergroup {name}')
 
     def delete_usergroup(self, name: str) -> None:
         self.send(f'config/usergroup/{name}/_delete', doing=f'deleting usergroup {name}')
+
+    # ── roles ───────────────────────────────────────────────────────────
+
+    def usergroup_map(self) -> list:
+        """
+        Every directory group Luna gives a role: its source, the usergroup and the role.
+        """
+        return list(self.read('config/usergroupmap', 'usergroupmap'))
+
+    @staticmethod
+    def leaving(name: str, usergroup: str) -> tuple:
+        return (f'config/usergroup/{usergroup}/members/_remove',
+                {'config': {'usergroup': {usergroup: {'username': name}}}},
+                f'taking {name} out of usergroup {usergroup}')
+
+    def give_user(self, name: str, usergroup: str, role: str, was: str = None) -> None:
+        """
+        A user's role in a usergroup. A member has to be a Luna user, so a directory person
+        who is not one yet is made one. was is the usergroup the role is moved out of.
+        """
+        changes = self.new_users([name])
+        changes.append((f'config/usergroup/{usergroup}/members',
+                        {'config': {'usergroup': {usergroup: {'username': name, 'role': role}}}},
+                        f'giving {name} the role {role} in usergroup {usergroup}'))
+        if was and was != usergroup:
+            changes.append(self.leaving(name, was))
+        self.run(changes)
+
+    def administrators(self) -> set:
+        """
+        The Luna users with rights over all of Luna.
+        """
+        return {name for name, user in self.read('config/user', 'user').items() if user[LUNA_ADMINISTRATOR]}
+
+    def administrator(self, name: str, held: bool) -> None:
+        """
+        Gives or takes a user's rights over all of Luna; a directory person who is no Luna
+        user yet is made one, as for a role.
+        """
+        self.run(self.new_users([name]) + [(
+            f'config/user/{name}', {'config': {'user': {name: {LUNA_ADMINISTRATOR: held}}}},
+            f"{'making' if held else 'no longer having'} {name} a Luna administrator")])
+
+    def take_user(self, name: str, usergroup: str) -> None:
+        self.run([self.leaving(name, usergroup)])
+
+    def give_group(self, group: str, usergroup: str, role: str, source: str = None) -> None:
+        """
+        A directory group's role: one map entry per group, which its people get at their
+        next Luna sign-in. source is that of the entry being changed; a new entry carries
+        the source Luna resolves directory people by.
+        """
+        resp = self.trixd.call('GET', f'directory/groups/{named(group)}')
+        if resp.status_code == 404:
+            raise LookupError(f'Group {group} is not available: the directory has no such group')
+        if resp.status_code != 200:
+            raise Declined(f"Error {get_error_message(resp)} while looking up {group} in the directory, received status code {resp.status_code}", resp.status_code)
+        entry = {'source': source or self.person_source(), 'external_group': group,
+                 'usergroup': usergroup, 'role': role}
+        self.send('config/usergroupmap', {'config': {'usergroupmap': entry}},
+                  f'giving group {group} the role {role} in usergroup {usergroup}')
+
+    def take_group(self, group: str, source: str) -> None:
+        self.send('config/usergroupmap/_remove',
+                  {'config': {'usergroupmap': {'source': source, 'external_group': group}}},
+                  f'removing the role of group {group}')

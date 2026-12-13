@@ -8,7 +8,7 @@ is a Luna admin, from the users folder:
     python -m pytest tests/test_live.py --live
 
 It makes a usergroup and a directory user with its Luna user, both named
-zztlive<pid>, changes only those, and removes them. The directory keeps the home folder
+zztlive<pid>, and a directory group zztlive<pid>g, changes only those, and removes them. The directory keeps the home folder
 of a deleted user, so the test has it made in the temporary folder.
 """
 
@@ -19,19 +19,25 @@ import pytest
 
 pytest.importorskip('toml')
 
-from luna_access import LunaAccessHandler
+from luna_access import LunaAccessHandler, NotFromDirectory
+from trixd_client import Declined
 from trixd_requests import TrixdRequestHandler
 
 pytestmark = pytest.mark.live
 
 NAME = f'zztlive{os.getpid()}'
+GROUP = f'{NAME}g'
 
 
 @pytest.fixture(scope='module')
 def rights():
     handler = LunaAccessHandler(TrixdRequestHandler())
-    if not handler.whoami().get('admin'):
-        pytest.skip('Luna shows and changes its users and usergroups for its admins only')
+    try:
+        handler.usergroups()
+    except Declined as refused:
+        if refused.status != 403:
+            raise
+        pytest.skip(f'Luna does not show you its usergroups: {refused}')
     return handler
 
 
@@ -39,39 +45,53 @@ def rights():
 def own(rights):
     """The names this test may make; whatever is left of them is removed afterwards."""
     yield NAME
-    if rights.trixd.call('GET', f'directory/users/{NAME}').status_code == 200:
-        rights.trixd.delete('users', NAME)
+    for entry in rights.usergroup_map():
+        if entry['external_group'] == GROUP:
+            rights.take_group(GROUP, entry['source'])
+    for target, name in (('users', NAME), ('groups', GROUP)):
+        if rights.trixd.call('GET', f'directory/{target}/{name}').status_code == 200:
+            rights.trixd.delete(target, name)
     for path in (f'config/usergroup/{NAME}', f'config/user/{NAME}'):
         if rights.trixd.call('GET', f'luna/{path}').status_code == 200:
             rights.send(f'{path}/_delete', doing=f'removing {path}')
 
 
 def test_a_usergroup_through_every_change(rights, own):
-    me = rights.whoami()['user']
-
-    rights.save_usergroup(own, {'comment': 'made by the live test', 'hardware': False,
-                                'members': {me: 'reader'}}, create=True)
-    made = rights.usergroup(own)
-    assert (made['comment'], made['members']) == ('made by the live test', {me: 'reader'})
+    rights.save_usergroup(own, {'comment': 'made by the live test', 'hardware': False}, create=True)
+    assert rights.usergroup(own)['comment'] == 'made by the live test'
     with pytest.raises(Exception, match=f'Usergroup {own} already exists'):
         rights.save_usergroup(own, {}, create=True)
-    rights.save_usergroup(own, {'members': {me: 'operator'}})
-    assert rights.usergroup(own)['members'] == {me: 'operator'}
-    assert own in [usergroup['name'] for usergroup in rights.usergroups()]
+    rights.save_usergroup(own, {'comment': 'changed by the live test'})
+    assert rights.usergroup(own)['comment'] == 'changed by the live test'
+    assert own in [usergroup['name'] for usergroup in rights.manageable()]
 
-    rights.save_usergroup(own, {'members': {}})
-    assert rights.usergroup(own)['members'] == {}
     rights.delete_usergroup(own)
     with pytest.raises(LookupError):
         rights.usergroup(own)
 
 
-def test_a_new_person_becomes_a_luna_user_and_leaves_luna_with_the_directory(rights, own):
+def test_a_role_through_every_change(rights, own):
     rights.trixd.create('users', own, {'homeDirectory': os.path.join(tempfile.gettempdir(), own)})
-    waits = rights.ensure_user(own)
-    if waits:
-        pytest.skip(waits)
-    assert rights.read(f'config/user/{own}', 'user')[own]['source'] == rights.whoami()['source']
+    rights.trixd.create('groups', GROUP, {})
+    rights.save_usergroup(own, {'comment': None, 'hardware': False}, create=True)
+    try:
+        rights.give_user(own, own, 'reader')
+    except NotFromDirectory as waits:
+        pytest.skip(str(waits))
+    source = rights.whoami()['source']
+    assert rights.read(f'config/user/{own}', 'user')[own]['source'] == source
+    rights.give_user(own, own, 'operator')
+    assert rights.usergroup(own)['members'] == {own: 'operator'}
+    rights.take_user(own, own)
+    assert rights.usergroup(own)['members'] == {}
+
+    entry = {'source': source, 'external_group': GROUP, 'usergroup': own, 'role': 'reader'}
+    rights.give_group(GROUP, own, 'reader')
+    assert entry in rights.usergroup_map()
+    rights.give_group(GROUP, own, 'manager', source)
+    assert {**entry, 'role': 'manager'} in rights.usergroup_map()
+    rights.take_group(GROUP, source)
+    assert GROUP not in [held['external_group'] for held in rights.usergroup_map()]
+
     rights.trixd.delete('users', own)
     assert rights.remove_user(own) == ''
-    assert own not in rights.luna_users()

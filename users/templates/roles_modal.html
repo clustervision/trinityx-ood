@@ -1,0 +1,65 @@
+{% set kind = held.get('kind') or 'user' %}
+<form id="modal-form" class="role-form" data-was="{{ held.get('usergroup') or '' }}" data-source="{{ held.get('source') or '' }}">
+  <div class="form-group">
+    <label>Give a role to</label>
+    <div>
+      {% for choice, label in (('user', 'a user'), ('group', 'a directory group')) %}
+      <div class="form-check form-check-inline">
+        <input class="form-check-input" type="radio" name="role-kind" id="role-kind-{{ choice }}" value="{{ choice }}"
+               {{ 'checked' if choice == kind }} {{ 'disabled' if held.get('name') }}>
+        <label class="form-check-label" for="role-kind-{{ choice }}">{{ label }}</label>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% for choice, label in (('user', 'User'), ('group', 'Directory group')) %}
+  <div class="form-group" data-kind="{{ choice }}">
+    <label>{{ label }}</label>
+    {% if held.get('name') or names[choice] is none %}
+    <input type="text" class="form-control role-name" value="{{ held.get('name') or '' }}" {{ 'disabled' if held.get('name') }}>
+    {% else %}
+    <select class="form-control role-name">
+      {% for name in names[choice]|sort %}
+      <option value="{{ name }}">{{ name }}</option>
+      {% endfor %}
+    </select>
+    {% endif %}
+  </div>
+  {% endfor %}
+  <div class="form-group">
+    <label for="role-role">Role</label>
+    <select class="form-control" id="role-role">
+      <option value="">(none)</option>
+      {% for role in roles %}
+      <option value="{{ role }}" {{ 'selected' if role == held.get('role') }} {{ 'data-luna' if role not in trixd_roles }}>{{ role if role in trixd_roles else 'group ' + role + ' (Luna)' }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="form-group">
+    <label for="role-usergroup">Luna usergroup</label>
+    <select class="form-control" id="role-usergroup">
+      {% for usergroup in usergroups|sort %}
+      <option value="{{ usergroup }}" {{ 'selected' if usergroup == held.get('usergroup') }}>{{ usergroup }}</option>
+      {% endfor %}
+    </select>
+    <small class="form-text text-muted">{% if no_usergroups %}Luna shows you no usergroups: {{ no_usergroups }}{% else %}The usergroup the role is held in, in Luna. Create it on the Luna usergroups tab first.{% endif %}</small>
+  </div>
+  <div class="form-group form-check" data-kind="user">
+    <input type="checkbox" class="form-check-input" id="role-administrator" {{ 'checked' if held.get('administrator') == 'true' }}>
+    <label class="form-check-label" for="role-administrator"><b>Luna</b> administrator: full rights over all of Luna (users, usergroups, every node and group)</label>
+  </div>
+  <div class="alert alert-light border small mb-0">
+    <b>This writes:</b>
+    <div data-kind="user">
+      <span class="role-in-trixd">trixd: <span class="says-name"></span> gets the role <b class="says-role"></b>, or a higher one held in another usergroup.</span>
+      <span class="role-in-luna-only">trixd: nothing.</span><br>
+      Luna: <span class="says-name"></span> is made a Luna user if needed<span class="role-given">, and a member of <b class="says-usergroup"></b> as <b class="says-role"></b></span><span class="role-administrator">; a change of the Luna administrator rights is written to the Luna user</span>.
+    </div>
+    <div data-kind="group">
+      Luna: map entry <b><span class="says-name"></span> &rarr; <span class="says-usergroup"></span>, <span class="says-role"></span></b>; its people get it when they next sign in to Luna.<br>
+      trixd: nothing, trixd gives roles to persons, not groups.
+    </div>
+  </div>
+  <div class="small text-muted mt-2" data-kind="user"><b>Luna</b>: group {{ roles|reject('in', trixd_roles)|join(', ') }} (full rights in the usergroup) has no trixd role; trixd is left as it is.</div>
+  <div class="small text-muted mt-2" data-kind="group"><b>Luna</b>: a role for a directory group is held in Luna only.</div>
+</form>
