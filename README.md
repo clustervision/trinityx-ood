@@ -45,14 +45,22 @@ The slurm app changes the cluster's Slurm configuration, so it asks trixd which 
 The code is `trixd_client.py`, the same file in each of the three apps; the paths it uses are in each app's `constant.py`. The tests in `tests/` fail when the copies differ.
 
 ## Users and groups
-The users app manages the cluster directory and trixd's roles through trixd, as the account above, so trixd decides what the person may do. Managing users takes the role manager, which members of the admin group hold.
+The users app manages the cluster directory, trixd's roles and Luna's usergroups through trixd, as the account above, so trixd and Luna decide what the person may do: the app compares no role itself. A tab whose list is refused is hidden; when every list is refused the page shows the first refusal's reason.
 
-- The list shows the role trixd applies: the higher of the user's own role and the role their groups give. Where the two differ, it shows the user's own role beside it. The form changes the user's own role and says so when trixd applies a higher one. From a trixd that does not say which role it applies, the list shows the user's own role and marks it as such.
+- The list shows the role trixd applies: the higher of the user's own role and the role their groups give. Where the two differ, it shows the user's own role beside it. Roles are given on the Roles tab, not in the user form. From a trixd that does not say which role it applies, the list shows the user's own role and marks it as such.
 - A password is shown as `configured` or `unset`, never as its hash.
-- Creating a name that is taken is refused, and an update never creates a name that is gone.
+- A new user goes into the directory only; nothing is made in Luna until the user is given a role. Creating a name that is taken is refused, and an update never creates a name that is gone.
+- The Roles tab gives a role to a user or to a directory group. A user's role is written to Luna, as a membership of the usergroup picked, and to trixd, which gets the highest role the user holds; each is tried whatever the other answered, and the message says where the role was written and why not elsewhere. The name is looked up in the directory first, and a name trixd does not have, or will not look up, gets no role. Where Luna does not show every usergroup, the trixd role is raised or kept, never lowered, and the message says so. A role trixd does not have is written to Luna only. A directory group's role is an entry in Luna's usergroup map, which its people get at their next Luna sign-in; trixd gives roles to persons only.
+- A directory person who is no Luna user yet is made one with the source Luna resolves the signed-in person through. Signed in to Luna as a local user or as Luna's configuration account, that is refused with the reason, as is a new entry for a directory group.
+- The Luna administrator box on a user's role form sets the Luna user's rights over all of Luna. It is written to Luna only, and only when the box was changed.
 - A name that would read as another path in a daemon's address (it holds `/`, `?`, `#` or `%`, or is `.` or `..`) is refused before anything is asked.
-- A deleted user leaves the directory first, then trixd's roles.
+- A deleted directory group takes its entry in Luna's usergroup map with it; when Luna does not allow that, the message says so.
+- A deleted user leaves the directory first, then trixd's roles, then Luna, because Luna finds a user by name and a later user of the same name would take over what this one held. The delete succeeds when Luna keeps its user, and the message says that the Luna user is still there and why: the person deleting is not a Luna admin, Luna could not be asked, or the Luna user is a local one, which is never removed here.
 - When a later step fails, the message says which steps were done.
+- The Luna usergroups tab sets each usergroup's comment and hardware flag and shows its members; members and their roles are given on the Roles tab. Who may use which node or group is not set here.
+- Someone Luna does not show every usergroup to is shown the usergroups of their own whose members Luna lets them read.
+- An edit of a usergroup that is gone is refused; it is not created again.
+- `users/tests/test_live.py` runs the Luna code against a real trixd and Luna instead of the tests' stand-in. It is skipped unless asked for: on a controller, as a trixd manager who is a Luna admin, run `python -m pytest tests/test_live.py --live` in the `users` folder. It changes only a usergroup, a user and a directory group it makes itself, and removes them. The directory keeps the home folder of a deleted user, so the test has that folder made in the temporary folder.
 
 ## Packaging
 CI builds one pip package that holds every app's backend together with its built frontend:
