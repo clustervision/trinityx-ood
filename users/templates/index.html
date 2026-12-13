@@ -15,9 +15,6 @@
     <li class="nav-item">
       <a class="nav-link" id="usergroups-tab" data-toggle="tab" href="#usergroups" role="tab" aria-controls="usergroups" aria-selected="false">Luna usergroups</a>
     </li>
-    <li class="nav-item">
-      <a class="nav-link" id="access-tab" data-toggle="tab" href="#access" role="tab" aria-controls="access" aria-selected="false">Luna access</a>
-    </li>
   </ul>
   <div class="tab-content" id="myTabContent">
     <div class="tab-pane fade show active" id="users" role="tabpanel" aria-labelledby="users-tab">
@@ -31,18 +28,6 @@
     <div class="tab-pane fade" id="usergroups" role="tabpanel" aria-labelledby="usergroups-tab">
       <div id="new-usergroup-wrapper" class="mt-3 mb-3"></div>
       <div id="usergroups-table"  class="table-sm"></div>
-    </div>
-    <div class="tab-pane fade" id="access" role="tabpanel" aria-labelledby="access-tab">
-      <p class="mt-3 mb-3 text-muted">Who may read (r), change (w) and operate (x) each node, group and the cluster: its owners, its usergroups, and everyone else.</p>
-      <div class="form-inline mb-3">
-        <label for="access-kind" class="mr-2">Show</label>
-        <select id="access-kind" class="form-control form-control-sm">
-          <option value="group" selected>groups</option>
-          <option value="node">nodes</option>
-          <option value="cluster">the cluster</option>
-        </select>
-      </div>
-      <div id="access-table"  class="table-sm"></div>
     </div>
   </div>
 {% endblock %}

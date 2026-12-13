@@ -176,9 +176,9 @@ def test_creating_a_name_that_is_taken_changes_nothing(client, trixd, luna):
 
 # ── Luna's rights, TRIX-2397 ────────────────────────────────────────────
 
-def test_the_page_has_the_luna_tabs_and_says_which_trixd_account_it_uses(client):
+def test_the_page_has_the_luna_usergroups_tab_and_says_which_trixd_account_it_uses(client):
     page = client.get('/', headers=HTML).get_data(as_text=True)
-    assert 'id="usergroups-tab"' in page and 'id="access-tab"' in page
+    assert 'id="usergroups-tab"' in page
     assert "trixd: your own account, through trixd&#39;s peercred socket" in page
 
 
@@ -312,16 +312,6 @@ def test_a_submitted_usergroup_form_creates_it(client, luna):
                               {'config': {'usergroup': {'chemistry': {'comment': None, 'hardware': False}}}})
 
 
-def test_the_access_tab_reads_one_kind_and_one_page_at_a_time(client, luna):
-    luna.objects['node'].update({name: {'owners': 'rootus', 'usergroups': '', 'access': 'rwxrwx---'}
-                                 for name in ('node002', 'node003')})
-    assert client.get('/access/node?page=2&size=2').get_json() == {'last_page': 2, 'data': [
-        {'kind': 'node', 'name': 'node003', 'owners': 'rootus', 'usergroups': '', 'access': 'rwxrwx---'}]}
-    named = client.get('/access/node?page=1&size=20&filter[0][field]=name&filter[0][type]=like&filter[0][value]=e002')
-    assert [row['name'] for row in named.get_json()['data']] == ['node002']
-    assert [row['name'] for row in client.get('/access/cluster').get_json()['data']] == ['mycluster']
-
-
 def test_a_request_the_app_itself_turns_down_is_a_bad_request_never_a_500(client):
     for route, said in (('/modal/nodes/update/carol', 'Invalid target nodes'),
                         ('/modal/users/rename/carol', 'Invalid mode rename')):
@@ -351,45 +341,22 @@ def test_a_name_that_would_read_as_another_path_is_a_bad_request_and_nothing_is_
     assert trixd.writes == []
 
 
-def test_the_luna_tabs_turn_such_a_name_down_too(client, luna):
-    for route in ('/luna/modal/holds/users/carol%3Fx', '/luna/modal/access/node/%2e%2e'):
-        assert client.get(route).status_code == 400, route
+def test_the_luna_usergroups_tab_turns_such_a_name_down_too(client, luna):
     for route, sent in (('/luna/action/usergroups/_create', {'name': 'a/b', 'members': {}}),
                         ('/luna/action/usergroups/_delete', {}),
-                        ('/luna/action/usergroups/physics/_update', {'members': {'carol/_delete': 'reader'}}),
-                        ('/luna/action/access/node/node001/_update', {'owners': ['carol/_delete']})):
+                        ('/luna/action/usergroups/physics/_update', {'members': {'carol/_delete': 'reader'}})):
         answer = client.post(route, json=sent)
         assert answer.status_code == 400, route
     assert luna.writes == [] and 'carol' in luna.users
 
 
-def test_what_the_luna_tabs_turn_down_themselves_is_a_bad_request_too(client):
-    for route, said in (('/access/osimage', 'Invalid kind osimage'),
-                        ('/luna/modal/usergroups/rename/physics', 'Invalid mode rename'),
-                        ('/luna/modal/holds/nodes/node001', 'Invalid target nodes')):
-        answer = client.get(route)
-        assert answer.status_code == 400, route
-        assert said in answer.get_json()['message'], route
+def test_what_the_luna_usergroups_tab_turns_down_itself_is_a_bad_request_too(client):
+    answer = client.get('/luna/modal/usergroups/rename/physics')
+    assert answer.status_code == 400
+    assert 'Invalid mode rename' in answer.get_json()['message']
     taken = client.post('/luna/action/usergroups/_create', json={'name': 'physics', 'members': {}})
     assert taken.status_code == 400
     assert 'Usergroup physics already exists' in taken.get_json()['message']
-
-
-def test_the_access_form_ticks_what_the_object_allows(client):
-    page = client.get('/luna/modal/access/cluster/mycluster').get_data(as_text=True)
-    ticked = [line for line in page.splitlines() if 'checked' in line]
-    assert len(ticked) == 4  # rw- r-- r--
-    assert '<option value="carol" >carol</option>' in page
-
-
-def test_an_owner_who_is_no_luna_admin_gets_the_form_with_what_is_set_and_their_own(client, luna):
-    luna.admin, luna.member_of = False, {'chemistry': 'admin'}
-    page = client.get('/luna/modal/access/node/node001').get_data(as_text=True)
-    assert 'Luna does not show you all its users and usergroups' in page
-    assert '<option value="admin" >admin</option>' in page
-    assert '<option value="physics" selected>physics</option>' in page
-    assert '<option value="chemistry" >chemistry</option>' in page
-    assert len([line for line in page.splitlines() if 'checked' in line]) == 6  # rwx rwx ---
 
 
 def test_an_edit_of_a_usergroup_that_is_gone_is_a_404_and_does_not_create_it(client, luna):
@@ -398,25 +365,11 @@ def test_an_edit_of_a_usergroup_that_is_gone_is_a_404_and_does_not_create_it(cli
     assert 'ghosts' not in luna.usergroups and luna.writes == []
 
 
-def test_without_a_route_to_luna_the_tabs_say_so_and_show_no_empty_list(client, luna):
+def test_without_a_route_to_luna_the_usergroups_tab_says_so_and_shows_no_empty_list(client, luna):
     luna.no_route = True
-    for route in ('/usergroups', '/access/node', '/luna/modal/holds/users/carol'):
-        answer = client.get(route)
-        assert answer.status_code == 404, route
-        assert 'trixd answered 404 on its route to Luna, so Luna was not asked' in answer.get_json()['message'], route
-
-
-def test_a_submitted_access_form_sends_only_what_differs(client, luna):
-    answer = client.post('/luna/action/access/node/node001/_update', json={
-        'owners': [], 'usergroups': ['physics'], 'access': 'rwxr-x---'})
-    assert answer.status_code == 200
-    assert luna.writes == [('POST', 'luna/config/node/node001/_chmod',
-                            {'config': {'node': {'node001': {'access': 'rwxr-x---'}}}})]
-
-
-def test_what_a_person_unknown_to_luna_holds_is_said_plainly(client):
-    page = client.get('/luna/modal/holds/users/dave').get_data(as_text=True)
-    assert 'Luna has no user dave yet' in page
+    answer = client.get('/usergroups')
+    assert answer.status_code == 404
+    assert 'trixd answered 404 on its route to Luna, so Luna was not asked' in answer.get_json()['message']
 
 
 # ── an error trixd or Luna answers a call with ──────────────────────────
@@ -424,7 +377,7 @@ def test_what_a_person_unknown_to_luna_holds_is_said_plainly(client):
 def test_what_trixd_refuses_reaches_the_browser_under_its_own_status_never_a_500(client, monkeypatch):
     monkeypatch.setattr(TrixdRequestHandler, 'call', lambda self, method, path, body=None:
                         Answer(403, {'message': 'this needs reader; you hold none'}))
-    for route in ('/users', '/groups', '/usergroups', '/access/node', '/modal/users/update/carol'):
+    for route in ('/users', '/groups', '/usergroups', '/modal/users/update/carol'):
         answer = client.get(route)
         assert answer.status_code == 403, route
         assert 'this needs reader; you hold none' in answer.get_json()['message'], route
@@ -538,7 +491,7 @@ def test_a_refused_sign_in_is_a_401_with_the_reason_never_a_500(client, monkeypa
     def refuse(self, method, path, body=None):
         raise trixd_client.Refused('trixd refused the OnDemand account: Invalid credentials')
     monkeypatch.setattr(TrixdRequestHandler, 'call', refuse)
-    for route in ('/users', '/groups', '/usergroups', '/access/node'):
+    for route in ('/users', '/groups', '/usergroups'):
         answer = client.get(route)
         assert answer.status_code == 401, route
         assert answer.get_json() == {'message': 'trixd refused the OnDemand account: Invalid credentials' + TRIED}

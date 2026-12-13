@@ -18,10 +18,9 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>
 
 """
-Luna's access rights through trixd, as the signed-in person: usergroups with their members
-and roles, the owners, usergroups and access of nodes, groups and the cluster, and what a
-user or a usergroup holds. The same calls the luna command line makes; Luna decides who
-may, and what it refuses is shown with its reason.
+Luna's users and usergroups through trixd, as the signed-in person: usergroups with their
+members and roles, and the Luna user of a directory person. The same calls the luna command
+line makes; Luna decides who may, and what it refuses is shown with its reason.
 """
 
 __author__      = 'Sumit Sharma'
@@ -32,7 +31,7 @@ __maintainer__  = 'Sumit Sharma'
 __email__       = 'sumit.sharma@clustervision.com'
 __status__      = 'Development'
 
-from constant import LUNA_DIRECTORY_SOURCES, LUNA_NO_OWNER, LUNA_OBJECTS, LUNA_ROLES
+from constant import LUNA_DIRECTORY_SOURCES, LUNA_ROLES
 from trixd_client import Declined
 from trixd_requests import (
     HalfDone, Invalid, TrixdRequestHandler, get_error_message, named, reason_of, status_of,
@@ -40,8 +39,6 @@ from trixd_requests import (
 
 # Luna answers a change with 201, or 204 when it changed something that was there.
 CHANGED = (200, 201, 204)
-# The most objects one page of the access tab reads, each with a call of its own.
-PAGE_LIMIT = 100
 
 
 class NotFromDirectory(Invalid):
@@ -62,34 +59,9 @@ def lunas_own(resp) -> bool:
         return False
 
 
-def split_names(listed: str) -> list:
-    """
-    Owners and usergroups travel from Luna as one comma-separated string.
-    """
-    return [name for name in (listed or '').split(',') if name]
-
-
-def owner_names(listed: str) -> list:
-    """
-    The owners of an object; the one Luna shows when nobody owns it is no owner.
-    """
-    return [name for name in split_names(listed) if name != LUNA_NO_OWNER]
-
-
-def list_edit(current: list, wanted: list):
-    """
-    What chgrp or chown takes to turn current into wanted: the whole list, or each name
-    taken off when wanted is empty, because Luna refuses an empty list. None for no change.
-    """
-    if sorted(current) == sorted(wanted):
-        return None
-    return wanted or [f'-{name}' for name in current]
-
-
 class LunaAccessHandler():
 
     roles = LUNA_ROLES
-    objects = LUNA_OBJECTS
 
     def __init__(self, trixd: TrixdRequestHandler):
         self.trixd = trixd
@@ -251,17 +223,6 @@ class LunaAccessHandler():
             return 'trixd answered 404 on its route to Luna, so Luna was not asked'
         return f'it could not be looked up, {get_error_message(resp)}, received status code {resp.status_code}'
 
-    def user_holds(self, name: str):
-        """
-        What a user holds, as Luna judges it; None while Luna has no such user.
-        """
-        resp = self.ask(f'config/user/{name}/_access')
-        if resp.status_code == 404:
-            return None
-        if resp.status_code != 200:
-            raise Declined(f"Error {get_error_message(resp)} while reading what {name} holds, received status code {resp.status_code}", resp.status_code)
-        return resp.json()['config']['user'][name]
-
     # ── usergroups ──────────────────────────────────────────────────────
 
     def usergroups(self) -> list:
@@ -273,13 +234,6 @@ class LunaAccessHandler():
     def usergroup(self, name: str) -> dict:
         return self.read(f'config/usergroup/{name}', 'usergroup',
                          f'The usergroup {name} no longer exists. The list has been refreshed.')[name]
-
-    def usergroup_holds(self, name: str) -> dict:
-        """
-        What each role in the usergroup holds on the objects it is listed on.
-        """
-        return self.read(f'config/usergroup/{name}/_access', 'usergroup',
-                         f'The usergroup {name} no longer exists. The list has been refreshed.')[name]['access']
 
     def save_usergroup(self, name: str, data: dict, create: bool = False) -> None:
         """
@@ -316,68 +270,3 @@ class LunaAccessHandler():
 
     def delete_usergroup(self, name: str) -> None:
         self.send(f'config/usergroup/{name}/_delete', doing=f'deleting usergroup {name}')
-
-    # ── nodes, groups and the cluster ───────────────────────────────────
-
-    @staticmethod
-    def known_kind(kind: str) -> str:
-        if kind not in LUNA_OBJECTS:
-            raise Invalid(f'Invalid kind {kind}, should be one of {", ".join(LUNA_OBJECTS)}')
-        return kind
-
-    def access_names(self, kind: str) -> list:
-        """
-        The names of the nodes, the groups or the cluster the signed-in person may read, from
-        what Luna says that person holds: the names its listing gives, without the objects.
-        Luna's own configuration account is no user Luna says that of, so its names come
-        from the listing itself.
-        """
-        self.known_kind(kind)
-        held = self.user_holds(self.whoami()['user'])
-        if held is None:
-            listed = self.read(f'config/{kind}', kind)
-            return [listed['name']] if kind == 'cluster' and listed else sorted(listed)
-        return sorted((held.get('access') or {}).get(kind) or {})
-
-    def access_page(self, kind: str, page: int, size: int, like: str = '') -> dict:
-        """
-        One page of those names with their owners, usergroups and access, each object read
-        on its own, and the number of pages. like keeps the names that contain it.
-        """
-        names = [name for name in self.access_names(kind) if like.lower() in name.lower()]
-        page, size = max(page, 1), min(max(size, 1), PAGE_LIMIT)
-        rows = []
-        for name in names[(page - 1) * size:page * size]:
-            try:
-                item = self.access_object(kind, name)
-            except LookupError:
-                # removed since the names were read
-                continue
-            rows.append({'kind': kind, 'name': name, 'owners': item.get('owners'),
-                         'usergroups': item.get('usergroups'), 'access': item.get('access')})
-        return {'last_page': max(1, -(-len(names) // size)), 'data': rows}
-
-    def access_object(self, kind: str, name: str) -> dict:
-        self.known_kind(kind)
-        gone = f'The {kind} {name} no longer exists. The list has been refreshed.'
-        if kind == 'cluster':
-            return self.read('config/cluster', kind, gone)
-        return self.read(f'config/{kind}/{name}', kind, gone)[name]
-
-    def save_access(self, kind: str, name: str, data: dict) -> None:
-        """
-        Owners, usergroups and access each go as Luna's chown, chgrp and chmod, and only
-        when they differ. A new owner has to be a Luna user, as a member does.
-        """
-        current = self.access_object(kind, name)
-        owners_now = owner_names(current.get('owners'))
-        owners = list_edit(owners_now, data['owners']) if 'owners' in data else None
-        usergroups = list_edit(split_names(current.get('usergroups')), data['usergroups']) if 'usergroups' in data else None
-        access = data.get('access') if data.get('access') not in (None, current.get('access')) else None
-        changes = self.new_users(owner for owner in data.get('owners') or [] if owner not in owners_now)
-        changes += [(f'config/{kind}/{name}/_{verb}', {'config': {kind: {name: {field: value}}}},
-                     f'setting the {field} of {kind} {name}')
-                    for verb, field, value in (('chown', 'owners', owners), ('chgrp', 'usergroups', usergroups),
-                                               ('chmod', 'access', access))
-                    if value is not None]
-        self.run(changes)

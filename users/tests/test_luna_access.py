@@ -1,9 +1,9 @@
 """
 test_luna_access.py — TRIX-2397
 
-The users app manages Luna's access rights through trixd's route to Luna, as the
+The users app manages Luna's users and usergroups through trixd's route to Luna, as the
 signed-in person. These tests pin what it sends: the bodies the luna command line sends,
-only what differs, a Luna user made before a right is given and only for a person in the
+only what differs, a Luna user made before a role is given and only for a person in the
 directory, with the source Luna resolved the signed-in person by, and Luna's refusals shown
 with their reason and with what was done before them.
 """
@@ -14,7 +14,7 @@ import pytest
 
 pytest.importorskip('toml')
 
-from luna_access import LunaAccessHandler, list_edit, owner_names
+from luna_access import LunaAccessHandler
 from trixd_client import Declined
 from trixd_requests import HalfDone, Invalid, TrixdRequestHandler
 
@@ -23,20 +23,14 @@ from tests.test_trixd_requests import Answer, Trixd
 
 class Luna:
     """
-    A stand-in for Luna behind trixd's /luna route: users, usergroups with members, and
-    nodes, groups and the cluster with owners, usergroups and access as Luna answers them.
-    Every call that changed something is remembered, less the luna/ prefix.
+    A stand-in for Luna behind trixd's /luna route: users and usergroups with members, as
+    Luna answers them. Every call that changed something is remembered, less the luna/ prefix.
     """
 
     def __init__(self):
         self.users = {'carol': {'source': 'pam'}}
         self.usergroups = {'physics': {'name': 'physics', 'comment': None, 'hardware': False,
                                        'members': {'carol': 'reader'}}}
-        self.objects = {
-            'node': {'node001': {'owners': 'rootus', 'usergroups': 'physics', 'access': 'rwxrwx---'}},
-            'group': {'compute': {'owners': 'carol', 'usergroups': '', 'access': 'rwxrwx---'}},
-            'cluster': {'mycluster': {'owners': 'rootus', 'usergroups': '', 'access': 'rw-r--r--'}},
-        }
         self.writes = []
         self.refuse = None
         # refuse only the changes whose path ends so, after the others went through
@@ -47,10 +41,7 @@ class Luna:
         self.no_route = False
         # Luna shows and changes its users and usergroups for its admins only
         self.admin = True
-        # the signed-in person and the usergroups they are in; Luna's own configuration
-        # account signs in under a name that is no user of Luna's
-        self.me, self.member_of = 'admin', {}
-        # every call, to see how much of Luna a page reads
+        # every call, to see what was never asked
         self.reads = []
 
     def call(self, method, path, body=None):
@@ -64,41 +55,20 @@ class Luna:
 
     def answer(self, method, path, body):
         if path == 'luna/whoami':
-            return Answer(200, {'user': self.me, 'id': 3, 'source': self.source, 'admin': self.admin,
-                                'usergroups': self.member_of})
+            return Answer(200, {'user': 'admin', 'id': 3, 'source': self.source, 'admin': self.admin})
         parts = path.split('/')[2:]
-        if method != 'GET' or parts[-1].startswith('_') and parts[-1] != '_access':
+        if method != 'GET' or parts[-1].startswith('_'):
             self.writes.append((method, path, body))
             if self.refuse:
                 return Answer(403, {'message': self.refuse})
             if self.refuse_path and path.endswith(self.refuse_path):
                 return Answer(403, {'message': f'refused {self.refuse_path}'})
         kind = parts[0]
-        if parts == ['user', 'admin', '_access']:
-            # what the signed-in person holds: every object Luna would list for them
-            held = {kind: dict.fromkeys(listed, 'rwx') for kind, listed in self.objects.items() if listed}
-            return Answer(200, {'config': {'user': {'admin': {'access': held, 'hardware_access': {},
-                                                              'create_access': []}}}})
-        if kind in ('user', 'usergroup') and not self.admin:
+        if not self.admin:
             return Answer(403, {'message': f'{kind} is not permitted: that is for rootus and admin users'})
         if kind == 'user':
             return self.user(method, parts[1:], body)
-        if kind == 'usergroup':
-            return self.usergroup(method, parts[1:], body)
-        listed = self.objects[kind]
-        if len(parts) == 1:
-            if kind == 'cluster':
-                name, item = next(iter(listed.items()))
-                return Answer(200, {'config': {kind: dict(item, name=name)}})
-            return Answer(200, {'config': {kind: listed}}) if listed else Answer(404, {'message': f'No {kind} available'})
-        if len(parts) == 3:
-            field = {'_chmod': 'access', '_chgrp': 'usergroups', '_chown': 'owners'}[parts[2]]
-            value = body['config'][kind][parts[1]][field]
-            listed[parts[1]][field] = value if isinstance(value, str) else ','.join(value)
-            return Answer(204)
-        if parts[1] not in listed:
-            return Answer(404, {'message': f'No {kind} {parts[1]} available'})
-        return Answer(200, {'config': {kind: {parts[1]: listed[parts[1]]}}})
+        return self.usergroup(method, parts[1:], body)
 
     def user(self, method, parts, body):
         if not parts:
@@ -112,9 +82,6 @@ class Luna:
         if parts[-1] == '_delete':
             del self.users[name]
             return Answer(204)
-        if parts[-1] == '_access':
-            return Answer(200, {'config': {'user': {name: {'access': {'node': {'node001': 'r--'}},
-                                                            'hardware_access': {}, 'create_access': []}}}})
         return Answer(200, {'config': {'user': {name: self.users[name]}}})
 
     def usergroup(self, method, parts, body):
@@ -140,9 +107,6 @@ class Luna:
         if rest == ['_delete']:
             del self.usergroups[name]
             return Answer(204)
-        if rest == ['_access']:
-            return Answer(200, {'config': {'usergroup': {name: {'access': {'node': {'node001': {
-                'admin': 'rwx', 'manager': 'rwx', 'operator': 'r-x', 'reader': 'r--'}}}}}}})
         return Answer(200, {'config': {'usergroup': {name: self.usergroups[name]}}})
 
 
@@ -164,25 +128,6 @@ def luna(monkeypatch):
 @pytest.fixture
 def rights(luna):
     return LunaAccessHandler(TrixdRequestHandler())
-
-
-# ── the lists chgrp and chown take ──────────────────────────────────────
-
-def test_a_changed_list_is_sent_whole():
-    assert list_edit(['carol'], ['carol', 'dave']) == ['carol', 'dave']
-
-
-def test_an_emptied_list_takes_each_name_off_because_luna_refuses_an_empty_one():
-    assert list_edit(['carol', 'dave'], []) == ['-carol', '-dave']
-
-
-def test_the_same_list_in_another_order_is_no_change():
-    assert list_edit(['carol', 'dave'], ['dave', 'carol']) is None
-
-
-def test_the_owner_luna_shows_for_nobody_is_no_owner():
-    assert owner_names('rootus') == []
-    assert owner_names('carol,dave') == ['carol', 'dave']
 
 
 # ── Luna users ──────────────────────────────────────────────────────────
@@ -207,11 +152,11 @@ def test_without_a_directory_source_of_your_own_no_luna_user_is_made_and_that_is
     assert luna.writes == []
 
 
-def test_without_a_directory_source_of_your_own_no_right_is_given_to_a_person_luna_does_not_know(rights, luna):
+def test_without_a_directory_source_of_your_own_no_role_is_given_to_a_person_luna_does_not_know(rights, luna):
     luna.trixd.users['dave'] = {'uid': 'dave'}
     luna.source = 'local'
     with pytest.raises(Invalid, match='Luna resolves you through local'):
-        rights.save_access('group', 'compute', {'owners': ['carol', 'dave']})
+        rights.save_usergroup('physics', {'members': {'carol': 'reader', 'dave': 'reader'}})
     assert luna.writes == []
 
 
@@ -294,15 +239,9 @@ def test_a_trixd_without_the_route_to_luna_is_not_read_as_luna_not_knowing_them(
     assert 'carol' in luna.users
 
 
-def test_a_user_luna_does_not_know_holds_nothing_yet(rights, luna):
-    assert rights.user_holds('dave') is None
-    assert rights.user_holds('carol')['access'] == {'node': {'node001': 'r--'}}
-
-
 def test_a_trixd_without_the_route_to_luna_is_an_error_and_never_an_empty_answer(rights, luna):
     luna.no_route = True
-    for asked in (rights.usergroups, lambda: rights.user_holds('carol'), lambda: rights.access_page('node', 1, 20),
-                  lambda: rights.delete_usergroup('physics')):
+    for asked in (rights.usergroups, lambda: rights.delete_usergroup('physics')):
         with pytest.raises(Declined, match='trixd answered 404 on its route to Luna, so Luna was not asked') as raised:
             asked()
         assert raised.value.status == 404
@@ -368,94 +307,3 @@ def test_creating_a_usergroup_that_is_there_is_refused_before_luna_is_changed(ri
     with pytest.raises(Exception, match='Usergroup physics already exists'):
         rights.save_usergroup('physics', {'members': {}}, create=True)
     assert luna.writes == []
-
-
-def test_what_each_role_of_a_usergroup_holds(rights, luna):
-    assert rights.usergroup_holds('physics')['node']['node001']['operator'] == 'r-x'
-
-
-# ── nodes, groups and the cluster ───────────────────────────────────────
-
-def test_objects_are_listed_one_kind_at_a_time_and_the_cluster_by_its_name(rights, luna):
-    assert [row['name'] for row in rights.access_page('node', 1, 20)['data']] == ['node001']
-    assert [row['name'] for row in rights.access_page('group', 1, 20)['data']] == ['compute']
-    cluster = rights.access_page('cluster', 1, 20)
-    assert cluster == {'last_page': 1, 'data': [{'kind': 'cluster', 'name': 'mycluster', 'owners': 'rootus',
-                                                  'usergroups': '', 'access': 'rw-r--r--'}]}
-
-
-def test_a_page_reads_its_own_objects_and_never_the_whole_listing(rights, luna):
-    luna.objects['node'] = {f'node{number:03}': {'owners': 'rootus', 'usergroups': '', 'access': 'rwxrwx---'}
-                            for number in range(1, 46)}
-    page = rights.access_page('node', 3, 20)
-    assert page['last_page'] == 3
-    assert [row['name'] for row in page['data']] == ['node041', 'node042', 'node043', 'node044', 'node045']
-    assert luna.reads == ['luna/whoami', 'luna/config/user/admin/_access'] + [
-        f'luna/config/node/node{number:03}' for number in range(41, 46)]
-
-
-def test_a_page_is_never_larger_than_the_limit_and_a_filter_keeps_matching_names(rights, luna):
-    luna.objects['node'] = {f'node{number:03}': {'owners': 'rootus', 'usergroups': '', 'access': 'rwxrwx---'}
-                            for number in range(1, 251)}
-    assert len(rights.access_page('node', 1, 5000)['data']) == 100
-    found = rights.access_page('node', 1, 20, like='NODE24')
-    assert [row['name'] for row in found['data']] == [f'node{number}' for number in range(240, 250)]
-    assert rights.access_page('node', 1, 20, like='nothing so named') == {'last_page': 1, 'data': []}
-
-
-def test_an_object_removed_since_the_names_were_read_is_left_out(rights, luna, monkeypatch):
-    monkeypatch.setattr(rights, 'access_names', lambda kind: ['node001', 'node999'])
-    assert [row['name'] for row in rights.access_page('node', 1, 20)['data']] == ['node001']
-
-
-def test_a_person_luna_lists_nothing_for_gets_an_empty_page(rights, luna):
-    luna.objects['node'] = {}
-    assert rights.access_page('node', 1, 20) == {'last_page': 1, 'data': []}
-
-
-def test_lunas_own_configuration_account_gets_the_names_from_lunas_listing(rights, luna):
-    luna.me, luna.source = 'luna', 'ini'
-    assert [row['name'] for row in rights.access_page('node', 1, 20)['data']] == ['node001']
-    assert [row['name'] for row in rights.access_page('cluster', 1, 20)['data']] == ['mycluster']
-    luna.objects['group'] = {}
-    assert rights.access_page('group', 1, 20) == {'last_page': 1, 'data': []}
-
-
-def test_a_kind_that_is_not_luna_s_is_refused(rights, luna):
-    with pytest.raises(Exception, match='Invalid kind osimage') as refused:
-        rights.access_page('osimage', 1, 20)
-    assert refused.value.status == 400
-
-
-def test_access_goes_as_chown_chgrp_and_chmod_and_only_what_differs(rights, luna):
-    rights.save_access('node', 'node001', {'owners': ['carol'], 'usergroups': ['physics'], 'access': 'rwxr-x---'})
-    assert luna.writes == [
-        ('POST', 'luna/config/node/node001/_chown', {'config': {'node': {'node001': {'owners': ['carol']}}}}),
-        ('POST', 'luna/config/node/node001/_chmod', {'config': {'node': {'node001': {'access': 'rwxr-x---'}}}})]
-
-
-def test_rootus_is_never_sent_as_an_owner_and_nothing_changed_sends_nothing(rights, luna):
-    rights.save_access('cluster', 'mycluster', {'owners': [], 'usergroups': [], 'access': 'rw-r--r--'})
-    assert luna.writes == []
-
-
-def test_the_last_owner_and_usergroup_are_taken_off_by_name(rights, luna):
-    rights.save_access('group', 'compute', {'owners': [], 'usergroups': []})
-    luna.objects['node']['node001']['owners'] = 'carol'
-    rights.save_access('node', 'node001', {'usergroups': []})
-    assert luna.writes == [
-        ('POST', 'luna/config/group/compute/_chown', {'config': {'group': {'compute': {'owners': ['-carol']}}}}),
-        ('POST', 'luna/config/node/node001/_chgrp', {'config': {'node': {'node001': {'usergroups': ['-physics']}}}})]
-
-
-def test_a_new_owner_is_made_a_luna_user_first(rights, luna):
-    luna.trixd.users['dave'] = {'uid': 'dave'}
-    rights.save_access('group', 'compute', {'owners': ['carol', 'dave']})
-    assert luna.writes == [
-        ('POST', 'luna/config/user/dave', {'config': {'user': {'dave': {'source': 'pam'}}}}),
-        ('POST', 'luna/config/group/compute/_chown', {'config': {'group': {'compute': {'owners': ['carol', 'dave']}}}})]
-
-
-def test_an_object_that_is_gone_is_a_lookup_error(rights, luna):
-    with pytest.raises(LookupError, match='no longer exists'):
-        rights.access_object('node', 'node999')

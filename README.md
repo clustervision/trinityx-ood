@@ -45,7 +45,7 @@ The slurm app changes the cluster's Slurm configuration, so it asks trixd which 
 The code is `trixd_client.py`, the same file in each of the three apps; the paths it uses are in each app's `constant.py`. The tests in `tests/` fail when the copies differ.
 
 ## Users and groups
-The users app manages the cluster directory, trixd's roles and Luna's access rights through trixd, as the account above, so trixd decides what the person may do. Managing users takes the role manager, which members of the admin group hold.
+The users app manages the cluster directory, trixd's roles and Luna's usergroups through trixd, as the account above, so trixd decides what the person may do. Managing users takes the role manager, which members of the admin group hold.
 
 - The list shows the role trixd applies: the higher of the user's own role and the role their groups give. Where the two differ, it shows the user's own role beside it. The form changes the user's own role and says so when trixd applies a higher one. From a trixd that does not say which role it applies, the list shows the user's own role and marks it as such.
 - A password is shown as `configured` or `unset`, never as its hash.
@@ -53,10 +53,10 @@ The users app manages the cluster directory, trixd's roles and Luna's access rig
 - A name that would read as another path in a daemon's address (it holds `/`, `?`, `#` or `%`, or is `.` or `..`) is refused before anything is asked.
 - A deleted user leaves the directory first, then trixd's roles, then Luna, because Luna finds a user by name and a later user of the same name would take over what this one held. The delete succeeds when Luna keeps its user, and the message says that the Luna user is still there and why: the person deleting is not a Luna admin, Luna could not be asked, or the Luna user is a local one, which is never removed here.
 - When a later step fails, the message says which steps were done.
-- The Luna usergroups and access tabs load when they are opened. The access tab reads one kind and one page at a time: the names in one call, from what Luna says the signed-in person holds, then each object on the page. The names grow with the cluster; the objects read are those of the page. For an account Luna has no user for, as its configuration account, the names come from Luna's own listing of the kind.
-- Luna shows its users and usergroups to its admins only. An owner who is no Luna admin gets the access form with the owners and usergroups set now, themselves and their own usergroups.
+- The Luna usergroups tab loads when it is opened. It sets each usergroup's members, the role of each member and its hardware flag; who may use which node or group is not set here.
+- Luna shows its users and usergroups to its admins only; anyone else is shown Luna's refusal.
 - An edit of a usergroup that is gone is refused; it is not created again.
-- `users/tests/test_live.py` runs the Luna access code against a real trixd and Luna instead of the tests' stand-in. It is skipped unless asked for: on a controller, as a trixd manager who is a Luna admin, run `python -m pytest tests/test_live.py --live` in the `users` folder. It changes only a usergroup, a Luna group and a user it makes itself, and removes them. The directory keeps the home folder of a deleted user, so the test has that folder made in the temporary folder.
+- `users/tests/test_live.py` runs the Luna code against a real trixd and Luna instead of the tests' stand-in. It is skipped unless asked for: on a controller, as a trixd manager who is a Luna admin, run `python -m pytest tests/test_live.py --live` in the `users` folder. It changes only a usergroup and a user it makes itself, and removes them. The directory keeps the home folder of a deleted user, so the test has that folder made in the temporary folder.
 
 ## Packaging
 CI builds one pip package that holds every app's backend together with its built frontend:

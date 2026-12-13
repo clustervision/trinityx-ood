@@ -33,7 +33,7 @@ __status__      = 'Development'
 import datetime
 import os
 from flask import Flask, jsonify, render_template, request
-from luna_access import LunaAccessHandler, owner_names, split_names
+from luna_access import LunaAccessHandler
 from trixd_requests import HalfDone, Invalid, TrixdRequestHandler, named, reason_of, status_of
 import trixd_client
 
@@ -338,36 +338,12 @@ def person_names() -> list:
     return sorted({user['uid'] for user in handler.list('users')} | set(access.luna_users()))
 
 
-def offered(listing, known) -> tuple:
-    """
-    What a form offers: the list where the signed-in person may read it, else what is known
-    without it. Luna lets an owner change an object without showing them every user.
-    """
-    try:
-        return listing(), False
-    except trixd_client.Declined as refusal:
-        if refusal.status != 403:
-            raise
-        return sorted(known()), True
-
-
 @app.route("/usergroups")
 def usergroups():
     """
     Luna's usergroups, with their members and roles.
     """
     return jsonify(access.usergroups())
-
-
-@app.route("/access/<kind>")
-def access_objects(kind):
-    """
-    One page of the nodes, the groups or the cluster with their owners, usergroups and
-    access, as the table asks for it: page, size and the name typed into its filter.
-    """
-    return jsonify(access.access_page(kind, request.args.get('page', 1, type=int),
-                                      request.args.get('size', 20, type=int),
-                                      request.args.get('filter[0][value]', '')))
 
 
 @app.route("/luna/modal/usergroups/<mode>/<name>")
@@ -385,33 +361,6 @@ def usergroup_modal(mode, name):
                            candidates=person_names(), roles=access.roles)
 
 
-@app.route("/luna/modal/access/<kind>/<name>")
-def access_modal(kind, name):
-    item = access.access_object(kind, name)
-    owners, usergroups = owner_names(item.get('owners')), split_names(item.get('usergroups'))
-    candidates, few_people = offered(person_names, lambda: {*owners, access.whoami()['user']})
-    all_usergroups, few_usergroups = offered(
-        lambda: [usergroup['name'] for usergroup in access.usergroups()],
-        lambda: {*usergroups, *(access.whoami().get('usergroups') or {})})
-    return render_template('luna_access_modal.html', kind=kind, name=name, owners=owners, usergroups=usergroups,
-                           access_mode=item.get('access') or '', candidates=candidates,
-                           all_usergroups=all_usergroups, limited=few_people or few_usergroups)
-
-
-@app.route("/luna/modal/holds/<target>/<name>")
-def holds_modal(target, name):
-    """
-    What a user or a usergroup holds, as Luna judges it.
-    """
-    if target == 'users':
-        held = access.user_holds(name)
-    elif target == 'usergroups':
-        held = access.usergroup_holds(name)
-    else:
-        raise Invalid(f'Invalid target {target}, should be either users or usergroups')
-    return render_template('luna_holds_modal.html', target=target, name=name, held=held, roles=access.roles)
-
-
 @app.route("/luna/action/usergroups/<name>/_<action>", methods=['POST'])
 @app.route("/luna/action/usergroups/_<action>", defaults={'name': None}, methods=['POST'])
 def usergroup_action(name, action):
@@ -427,12 +376,6 @@ def usergroup_action(name, action):
     data['comment'] = data.get('comment') or None
     access.save_usergroup(named(name), data, create=(action == 'create'))
     return {"message": f'usergroup {name} {action}d successfully'}
-
-
-@app.route("/luna/action/access/<kind>/<name>/_update", methods=['POST'])
-def access_action(kind, name):
-    access.save_access(kind, name, request.get_json(force=True) or {})
-    return {"message": f'{kind} {name} updated successfully'}
 
 
 @app.route('/license', methods=['GET'])

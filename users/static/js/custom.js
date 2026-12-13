@@ -12,12 +12,8 @@ function renderUpdateUserButton(cell, formatterParams) {
 function renderDeleteUserButton(cell, formatterParams) {
     return "<button class='btn btn-danger' onclick='handleDeleteButton(\"users\", \"" + cell.getData().uid + "\")'>Delete</button>"
 }
-function renderUserHoldsButton(cell, formatterParams) {
-    return "<button class='btn btn-secondary' onclick='handleHoldsButton(\"users\", \"" + cell.getData().uid + "\")'>Luna rights</button>"
-}
 function renderUserButtons(cell, formatterParams) {
-    return renderUpdateUserButton(cell, formatterParams) + " " + renderDeleteUserButton(cell, formatterParams) +
-        " " + renderUserHoldsButton(cell, formatterParams);
+    return renderUpdateUserButton(cell, formatterParams) + " " + renderDeleteUserButton(cell, formatterParams)
 }
 function renderRole(cell, formatterParams) {
     // the role trixd applies; the role stored for the user, which the form changes, when it is lower
@@ -54,18 +50,12 @@ function renderNewUsergroupButton(cell, formatterParams) {
 function renderUsergroupButtons(cell, formatterParams) {
     var name = cell.getData().name;
     return "<button class='btn btn-primary' onclick='loadUsergroupModal(\"update\", \"" + name + "\")'>Edit</button> " +
-        "<button class='btn btn-danger' onclick='loadUsergroupModal(\"delete\", \"" + name + "\")'>Delete</button> " +
-        "<button class='btn btn-secondary' onclick='handleHoldsButton(\"usergroups\", \"" + name + "\")'>Holds</button>"
+        "<button class='btn btn-danger' onclick='loadUsergroupModal(\"delete\", \"" + name + "\")'>Delete</button>"
 }
 function renderMembers(cell, formatterParams) {
     var members = cell.getValue() || {};
     return Object.keys(members).sort().map(function (user) { return user + " (" + members[user] + ")" }).join(", ");
 }
-function renderAccessButtons(cell, formatterParams) {
-    var data = cell.getData();
-    return "<button class='btn btn-primary' onclick='loadAccessModal(\"" + data.kind + "\", \"" + data.name + "\")'>Edit</button>"
-}
-
 function renderModalHeader(target, mode, name) {
     var text;
     if (mode == 'delete') {
@@ -116,21 +106,16 @@ function loadModal(target, mode, name) {
 }
 
 // What each tab reloads. A change to a user can change the groups table and the other
-// way round (member lists, personal groups), so those two reload together. The access
-// tab loads one kind and one page at a time, so a large cluster is never read whole.
+// way round (member lists, personal groups), so those two reload together.
 var tabTables = {
     users: ['users', 'groups'],
     groups: ['users', 'groups'],
     usergroups: ['usergroups'],
-    access: ['access'],
 };
-function tableUrl(name) {
-    return (name == 'access') ? currentUrl + 'access/' + $('#access-kind').val() : currentUrl + name;
-}
 function refreshTables(tab) {
     tab = tab || $('#myTab a.nav-link.active').attr('aria-controls') || 'users';
     tabTables[tab].forEach(function (name) {
-        tables[name].setData(tableUrl(name));
+        tables[name].setData(currentUrl + name);
     });
 }
 
@@ -219,30 +204,6 @@ function handleUsergroupSubmit(mode, name) {
     var url = (mode == 'create') ? currentUrl + 'luna/action/usergroups/_create'
                                  : currentUrl + 'luna/action/usergroups/' + name + '/_update';
     postLunaAction(url, formdata);
-}
-
-function loadAccessModal(kind, name) {
-    var footer = '<button type="button" class="btn btn-primary" onclick="handleAccessSubmit(\'' + kind + '\', \'' + name + '\')">Submit</button>';
-    loadLunaModal(currentUrl + 'luna/modal/access/' + kind + '/' + name, "Access to " + kind + " " + name, footer);
-}
-
-function handleAccessSubmit(kind, name) {
-    // nine characters, as ls shows them: rwx for owners, usergroups and everyone else
-    var mode = '---------'.split('');
-    $('#access-mode input.access-bit:checked').each(function () {
-        mode[parseInt($(this).attr('data-position'))] = $(this).attr('data-bit');
-    });
-    var formdata = {
-        'owners': $('#access-owners').val() || [],
-        'usergroups': $('#access-usergroups').val() || [],
-        'access': mode.join('')
-    };
-    postLunaAction(currentUrl + 'luna/action/access/' + kind + '/' + name + '/_update', formdata);
-}
-
-function handleHoldsButton(target, name) {
-    var header = (target == 'users') ? "What " + name + " holds in Luna" : "What usergroup " + name + " holds in Luna";
-    loadLunaModal(currentUrl + 'luna/modal/holds/' + target + '/' + name, header, '');
 }
 
 function handle_new_button(target) {
@@ -389,7 +350,7 @@ window.onload = function () {
         });
     });
 
-    // the Luna tabs: loaded when opened
+    // the Luna tab: loaded when opened
     tables['usergroups'] = new Tabulator("#usergroups-table", {
         columns: [
             { formatter:"responsiveCollapse", width:"10%", hozAlign:"center", headerSort:false},
@@ -410,33 +371,12 @@ window.onload = function () {
         responsiveLayoutCollapseStartOpen:false,
     });
 
-    // the app hands out a page at a time, sorted by name, and filters the names itself
-    tables['access'] = new Tabulator("#access-table", {
-        columns: [
-            { title: "Kind", field: "kind", headerSort:false},
-            { title: "Name", field: "name", headerSort:false, headerFilter: "input"},
-            { title: "Owners", field: "owners", headerSort:false},
-            { title: "Usergroups", field: "usergroups", headerSort:false},
-            { title: "Access", field: "access", headerSort:false},
-            { title: "Actions", field: "actions", formatter: renderAccessButtons, headerSort:false},
-        ],
-        layout: "fitData",
-        pagination: true,
-        paginationMode: "remote",
-        filterMode: "remote",
-        paginationSize: 20,
-        paginationSizeSelector: [20, 50, 100],
-    });
-
-    ['usergroups', 'access'].forEach(function (name) {
-        tables[name].on("dataLoadError", function(error){
-            error.text().then(errorMessage => {
-                displayAlert('danger', "Data load error " + error.status + ": " + error.statusText + " - " + errorMessage);
-            });
+    tables['usergroups'].on("dataLoadError", function(error){
+        error.text().then(errorMessage => {
+            displayAlert('danger', "Data load error " + error.status + ": " + error.statusText + " - " + errorMessage);
         });
     });
     $("#new-usergroup-wrapper").html(renderNewUsergroupButton());
-    $('#access-kind').on('change', function () { refreshTables('access'); });
 
     $("#new-user-wrapper").html(renderNewUserButton());
     $("#new-group-wrapper").html(renderNewGroupButton());
