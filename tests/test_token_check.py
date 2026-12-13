@@ -109,7 +109,7 @@ def test_a_key_still_in_luna_ini_is_not_read(rest):
 
 # ── the apps that read luna.ini through a reader of their own ────────────
 
-INI_READERS = ['infiniband', 'users']
+INI_READERS = ['infiniband']
 
 
 @pytest.fixture(params=INI_READERS)

@@ -33,15 +33,18 @@ __status__      = 'Development'
 import datetime
 import os
 from flask import Flask, jsonify, render_template, request
-from luna_requests import LunaRequestHandler
+from trixd_requests import Invalid, TrixdRequestHandler, named
+import trixd_client
 
 from base.config import get_configs
 
 CONFIGS = get_configs()
 LICENSE = '/trinity/local/ondemand/3.0/LICENSE.txt'
+TABLE_CAP = 'User Management'
 
 app = Flask(__name__, static_url_path='/')
-handler = LunaRequestHandler()
+# Through trixd only, as the account trixd_client chooses.
+handler = TrixdRequestHandler()
 fields = {
     'users': { 
         "uid": {"label": "Username"},
@@ -58,6 +61,7 @@ fields = {
         "shadowLastChange": {"label": "Last Change"},
         "userPassword": {"label": "Password"},
         'memberOf': {"label": "Groups"},
+        'role': {"label": "trixd role"},
         },
     'groups': {
         'cn': {},
@@ -86,6 +90,42 @@ def split_group_members(group):
     secondary = [m for m in members if m not in primary]
     return primary, secondary
 
+@app.before_request
+def trixd_gate():
+    """
+    Nobody to sign in to trixd as yet: the password prompt, or for the page's own calls
+    the reason.
+    """
+    return trixd_client.gate(request, TABLE_CAP)
+
+
+@app.before_request
+def name_in_the_address():
+    """
+    A name from the address goes into a daemon's path as it is, so one that would read
+    there as another path is turned down first.
+    """
+    name = (request.view_args or {}).get('name')
+    if name is not None:
+        named(name)
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def trixd_login():
+    """
+    Log in to trixd as yourself.
+    """
+    return trixd_client.login_page(request, TABLE_CAP)
+
+
+@app.errorhandler(trixd_client.Refused)
+def trixd_refused(refusal):
+    """
+    trixd turned the sign-in down: the person sees why, never an HTTP 500.
+    """
+    return trixd_client.refused(request, TABLE_CAP, refusal)
+
+
 # add a wrapper to all the routes to catch errors
 @app.errorhandler(Exception)
 def wrap_errors(error):
@@ -94,6 +134,9 @@ def wrap_errors(error):
         raise error
     if isinstance(error, LookupError):
         return jsonify({"message": str(error)}), 404
+    if isinstance(error, trixd_client.Declined):
+        # trixd's own answer: its status, not this app's 500
+        return jsonify({"message": str(error)}), error.status
     return jsonify({"message": str(error)}), 500
 
 
@@ -107,7 +150,10 @@ def index():
     """
     This is main route of application, it will serve index page of the application.
     """
-    return render_template('index.html')
+    trixd = trixd_client.Trixd()
+    # a refused sign-in shows at once, as the password prompt or trixd's message
+    trixd.token()
+    return trixd_client.show_source(render_template('index.html'), trixd.source)
 
 @app.route("/users")
 def users():
@@ -136,12 +182,12 @@ def modal(target, mode, name):
     """
     
     if target not in ['users', 'groups']:
-        raise Exception(f'Invalid target {target}, should be either users or groups')
+        raise Invalid(f'Invalid target {target}, should be either users or groups')
     if mode not in ['create', 'update', 'show', 'delete']:
-        raise Exception(f'Invalid mode {mode}, should be either create, update, show or delete')
+        raise Invalid(f'Invalid mode {mode}, should be either create, update, show or delete')
     if mode in ['update', 'show', 'delete']:
         if name is None:
-            raise Exception(f'Invalid name {name}, should be a valid name')
+            raise Invalid(f'Invalid name {name}, should be a valid name')
         item = handler.get(target, name)
     else:
         item = None
@@ -169,39 +215,48 @@ def modal(target, mode, name):
                            item=item,
                            all_users=all_users,
                            all_groups=all_groups,
+                           roles=handler.roles,
                            fields=fields[target])
+
+
+def unchanged(sent, held) -> bool:
+    """
+    Whether the form sent back what the directory holds: a list in any order, anything
+    else as the text the form shows.
+    """
+    if isinstance(sent, list):
+        return sorted(sent) == sorted(held or [])
+    return held is not None and sent == str(held)
 
 
 @app.route("/action/<target>/<name>/_<action>", methods=['GET', 'POST'])
 @app.route("/action/<target>/_<action>", defaults={'name': None}, methods=['GET', 'POST'])
 def action(target, name, action):
+    if target not in ['users', 'groups']:
+        raise Invalid(f'Invalid target {target}, should be either users or groups')
     if action not in ['update', 'delete', 'create']:
-        raise Exception(f'Invalid action {action}, should be either update or delete')
+        raise Invalid(f'Invalid action {action}, should be either update or delete')
     if action in ['update', 'create']:
         data = request.get_json(force=True) or {}
         if target == 'users':
             if 'uid' not in data:
-                raise Exception(f'Invalid data {data}, should contain username')
+                raise Invalid(f'Invalid data {data}, should contain username')
             else:
                 name = data.pop('uid')
         if target == 'groups':
             if 'cn' not in data:
-                raise Exception(f'Invalid data {data}, should contain groupname')
+                raise Invalid(f'Invalid data {data}, should contain groupname')
             else:
                 name = data.pop('cn')
     else:
         data = {}
-    if name is None:
-        raise Exception(f'Invalid name {name}, should be a valid name')
+    named(name)
 
     data = {k:(v if v != '' else None) for k,v in data.items() if k not in ['shadowLastChange']}
-    try:
+    if action == 'update':
+        # only what differs is sent
         old_data = handler.get(target, name)
-        for key, old_value in old_data.items():
-            if data.get(key) == str(old_value):
-                data[key] = None
-    except:
-        pass
+        data = {key: None if unchanged(value, old_data.get(key)) else value for key, value in data.items()}
 
 
     if action == 'delete':
@@ -214,11 +269,11 @@ def action(target, name, action):
         handler.delete(target, name)
         return {"message": f'{target} {name} deleted successfully'}
     if action == 'update':
-        handler.update(target, name, data)
+        handler.update(target, name, data, old_data.get('role'))
         return {"message": f'{target} {name} updated successfully'}
     if action == 'create':
-        handler.update(target, name, data)
-        return {"message": f'{target} created successfully'}
+        handler.create(target, name, data)
+        return {"message": f'{target} {name} created successfully'}
 
 
     return '', 200

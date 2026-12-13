@@ -85,7 +85,7 @@ pytest:
     - pip install --quiet pytest flask flask-cors requests pyjwt toml nested_lookup python-hostlist
     - python -m pytest -q -p no:cacheprovider tests
     - |
-      for app in infiniband nodeboot slurm; do
+      for app in infiniband nodeboot slurm users; do
         echo "== $app"
         (cd "$app" && python -m pytest -q -p no:cacheprovider tests) || exit 1
       done
