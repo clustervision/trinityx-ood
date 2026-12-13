@@ -75,7 +75,6 @@ The expected configuration section is:
 [API]
 USERNAME=<luna-api-username>
 PASSWORD=<luna-api-password>
-SECRET_KEY=<jwt-secret-key>
 PROTOCOL=https
 ENDPOINT=<luna-daemon-host>:<luna-daemon-port>
 VERIFY_CERTIFICATE=true

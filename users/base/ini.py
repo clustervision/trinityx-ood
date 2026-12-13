@@ -50,7 +50,6 @@ class Ini:
             if configparser.has_section('API'):
                 for item in ['username','password','protocol','endpoint']:
                     config[item.upper()], errors = ini.get_option(configparser, errors,  'API', item.upper())
-                secret_key, _ = ini.get_option(configparser, errors,  'API', 'SECRET_KEY')
                 security, _ = ini.get_option(configparser, errors,  'API', 'VERIFY_CERTIFICATE')
                 config["VERIFY_CERTIFICATE"] = True if security.lower() in ['y', 'yes', 'true']  else False
             else:
