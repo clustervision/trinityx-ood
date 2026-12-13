@@ -3,9 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <title>{{ table }} Error</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='index.css') }}">
   </head>
   <body>
+    {% include "nav.html" %}
+    <main style="margin: 2rem;">
     <h2>{{ table }}</h2>
     <p>{{ error | safe }}</p>
+    </main>
   </body>
 </html>

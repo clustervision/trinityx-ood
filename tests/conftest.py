@@ -1,9 +1,9 @@
 """
 conftest.py — tests over every app at once.
 
-Each app is a folder of its own whose modules share names (app, rest, constant, log), so
-a tile is imported with its own folder first on the path, and its modules leave
-sys.modules again afterwards; the next tile gets its own copies.
+Each app is a folder of its own whose modules share names (app, rest, constant,
+credentials, log), so a tile is imported with its own folder first on the path, and its
+modules leave sys.modules again afterwards; the next tile gets its own copies.
 """
 
 import importlib
@@ -16,9 +16,13 @@ import pytest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
-# every copy of rest.py, each with its own check of the cached Luna token
-REST_COPIES = ['alertx', 'bmcsetup', 'cluster', 'control', 'dns', 'group', 'infiniband', 'network',
-               'node', 'osimage', 'osimagetag', 'otherdev', 'rack', 'secrets', 'switch']
+# the tiles that talk to Luna only, and carry the same credentials.py
+LUNA_TILES = ['bmcsetup', 'cluster', 'control', 'dns', 'group', 'network', 'node', 'nodeboot',
+              'osimage', 'osimagetag', 'otherdev', 'rack', 'secrets', 'switch']
+# the tiles that talk to trixd only, and carry the same trixd_client.py
+TRIXD_TILES = ['alertx', 'slurm']
+# every copy of the Luna tiles' rest.py, and infiniband's own
+REST_COPIES = [tile for tile in LUNA_TILES if tile != 'nodeboot'] + ['infiniband']
 
 
 @pytest.fixture(autouse=True)
@@ -32,8 +36,34 @@ class _Log:
     """The tiles' logger, without the log file under /var/log/luna."""
 
     @classmethod
+    def init_log(cls, log_level=None):
+        return logging.getLogger('luna2-web-test')
+
+    @classmethod
     def get_logger(cls):
         return logging.getLogger('luna2-web-test')
+
+
+def _boot_tables() -> dict:
+    """
+    nodeboot imports its stage tables from luna2-cli (luna.boot). Where that is not
+    installed, the stage names its import reads stand in, which is all its sign-in needs;
+    the tables themselves are tested in nodeboot/tests, with luna2-cli.
+    """
+    try:
+        importlib.import_module('luna.boot')
+        return {}
+    except ImportError:
+        pass
+
+    class Boot:
+        BOOT_STAGES = [('prepare', (), 0), ('download', (), 50), ('booted', (), 100)]
+
+    boot = types.ModuleType('luna.boot')
+    boot.Boot = Boot
+    luna = types.ModuleType('luna')
+    luna.boot = boot
+    return {'luna': luna, 'luna.boot': boot}
 
 
 def load(tile: str, *names: str) -> list:
@@ -44,6 +74,8 @@ def load(tile: str, *names: str) -> list:
     log = types.ModuleType('log')
     log.Log = _Log
     stubs = {'log': log}
+    if tile == 'nodeboot':
+        stubs.update(_boot_tables())
     sys.modules.update(stubs)
     sys.path.insert(0, folder)
     try:

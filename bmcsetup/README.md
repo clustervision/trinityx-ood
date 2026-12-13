@@ -65,7 +65,7 @@ https://vmware-controller1.cluster:7755/api/v1
 
 ## 3. Configuration
 
-The backend reads Luna daemon API settings from the Luna configuration file defined by `INI_FILE`.
+The backend reads Luna daemon API settings from the signed-in person's own `~/.luna/luna.ini` when they have one, otherwise from the Luna configuration file defined by `INI_FILE`. With neither readable it shows a login form. The repository README describes the order.
 
 The expected configuration section is:
 
@@ -78,13 +78,12 @@ ENDPOINT=<luna-daemon-host>:<luna-daemon-port>
 VERIFY_CERTIFICATE=true
 ```
 
-The backend also uses a `TOKEN_FILE` to cache the JWT token received from the Luna2 daemon. The token file is written with permission mode `0600`.
+The backend holds the JWT token received from the Luna2 daemon for the OnDemand account in memory only. A person's own login keeps its token in `~/.luna/token`, written with permission mode `0600`.
 
 Before processing requests, the backend validates that:
 
-- the Luna configuration file exists;
-- the Luna configuration file is readable;
-- the token file path is valid.
+- the person's own login or the Luna configuration file is readable; with neither, a page gets the login form and an API call a 401 with the reason;
+- the home directory exists and is readable and writable.
 
 If this validation fails, the backend returns the Open OnDemand `error.html` template rather than a JSON API response.
 
@@ -267,7 +266,7 @@ Common reasons:
 
 - Luna configuration file is missing;
 - Luna configuration file is not readable;
-- token file path is invalid.
+- the home directory is missing or not writable.
 
 ---
 
@@ -1147,7 +1146,7 @@ These details matter for frontend implementation.
 
 1. The backend is a wrapper around the Luna2 daemon. It does not store BMC setup data itself.
 2. The backend retrieves daemon credentials from the Luna configuration file.
-3. The backend requests a Luna daemon token and caches it in `TOKEN_FILE`.
+3. The backend requests a Luna daemon token and holds it in memory.
 4. If the cached token is invalid or expired, the backend requests a new token.
 5. Create, update, clone and rename requests all call the Luna daemon with `POST` internally.
 6. Delete calls the Luna daemon using the daemon-specific `_delete` route.

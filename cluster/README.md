@@ -67,7 +67,7 @@ https://vmware-controller1.cluster:7755/api/v1
 
 ## 3. Configuration
 
-The backend reads Luna daemon API settings from the Luna configuration file defined by `INI_FILE`.
+The backend reads Luna daemon API settings from the signed-in person's own `~/.luna/luna.ini` when they have one, otherwise from the Luna configuration file defined by `INI_FILE`. With neither readable it shows a login form. The repository README describes the order.
 
 The expected configuration section is:
 
@@ -80,13 +80,12 @@ ENDPOINT=<luna-daemon-host>:<luna-daemon-port>
 VERIFY_CERTIFICATE=true
 ```
 
-The backend also uses a `TOKEN_FILE` to cache the JWT token received from the Luna2 daemon. The token file should be written with permission mode `0600`.
+The backend holds the JWT token received from the Luna2 daemon for the OnDemand account in memory only. A person's own login keeps its token in `~/.luna/token`, written with permission mode `0600`.
 
 Before processing requests, the backend validates that:
 
-- the Luna configuration file exists;
-- the Luna configuration file is readable;
-- the token file path is valid.
+- the person's own login or the Luna configuration file is readable; with neither, a page gets the login form and an API call a 401 with the reason;
+- the home directory exists and is readable and writable.
 
 If this validation fails, the backend returns the Open OnDemand `error.html` template rather than a JSON API response.
 
@@ -988,7 +987,7 @@ Likely cause:
 
 - `INI_FILE` does not exist;
 - `INI_FILE` is not readable;
-- `TOKEN_FILE` is invalid;
+- the home directory is missing or not writable;
 - request hit the Flask 404 handler.
 
 Recommended action:

@@ -1,5 +1,4 @@
 from functools import wraps
-from requests import get
 from flask import jsonify
 
 from trinityx_config_manager.parsers.ood_slurm_partitions import (
@@ -9,23 +8,18 @@ from trinityx_config_manager.parsers.ood_slurm_nodes import (
     OODSlurmNodesConfigParser,
 )
 
-from base.config import get_verify_certificate, get_token, get_luna_endpoint
+import trixd_client
 
 
 def get_luna_nodes():
     """
-    This method will fetch the luna nodes.
+    Luna's nodes, through trixd's forward to Luna: this tile talks to trixd only.
     """
-    daemon_url = f"{get_luna_endpoint()}/config/node"
-    headers = {"x-access-tokens": get_token()}
-    response = get(
-        daemon_url,
-        headers=headers,
-        verify=get_verify_certificate(),
-    )
+    response = trixd_client.Trixd().call("GET", "luna/config/node")
     if response.status_code != 200:
-        raise Exception(
-            f"Error {response.status_code} fetching luna nodes: {response.text}"
+        raise trixd_client.Declined(
+            f"Error {response.status_code} fetching luna nodes: {response.text}",
+            response.status_code,
         )
     return response.json()
 

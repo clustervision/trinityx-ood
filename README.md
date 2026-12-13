@@ -15,6 +15,35 @@ In order to fully integrate this app inside OOD the following steps are required
 - Add required things to `/var/www/ood/apps/sys/`. Example ` cp -r /tmp/trinityx-ood/bmcsetup /var/www/ood/apps/sys/`
 - Install the python modules located inside `requirements.txt` in each module.
 
+## Which Luna account a Luna app uses
+The Luna apps (node, group, osimage, osimagetag, network, rack, switch, otherdev, cluster, dns, secrets, bmcsetup, control and nodeboot) talk to Luna only, and pick the account as the luna command line does:
+
+1. The signed-in person's own Luna login, `~/.luna/luna.ini`, as `luna access login` writes it, with its token in `~/.luna/token`. That login holds no password: a token Luna no longer takes is renewed at Luna, for as long after the login as Luna's `[API] RENEW` allows.
+2. Otherwise the OnDemand account in `/trinity/local/ondemand/3.0/config/luna.ini`, when the person can read it. Its token is held in the app's memory only and is never written to a file.
+3. With neither readable, the app shows a login form and logs in as `luna access login` does: it writes `~/.luna/luna.ini` and `~/.luna/token` and does not store the password. Luna's address comes from the OnDemand or the luna command line's `luna.ini`; when neither is readable the form asks for it, and an empty field means `localhost:7050`. When Luna refuses, the files that were there stay as they were.
+
+One file is chosen. When Luna refuses its account, the app shows Luna's message and does not try the next one. A Luna that does not answer a login or a renewal is not a refusal: the app answers 502. A call Luna answers with 401 is signed in again once and resent. Each page names the account it uses, and so does the app's log.
+
+The code is `credentials.py`, the same file in every Luna app; the paths it uses are in each app's `constant.py`. The tests in `tests/` fail when the copies of `credentials.py` differ.
+
+## Which trixd account a trixd app uses
+The slurm and alertx apps talk to trixd only. Luna data reaches them through trixd's forward, `/api/v1/luna/...`, never from Luna itself. They pick the account in this order:
+
+1. The person's own trixd login, `~/.trixd/trixd.ini`, with its token in `~/.trixd/token`. It holds the address and the name, never the password. trixd does not renew a token yet: when the token is missing, has expired or is refused, the app asks the peercred socket for a token of the same account, and when the socket refuses or signs in another account the person logs in again at the password prompt. The OnDemand account is not used for a person who has their own login.
+2. Otherwise the signed-in person, through trixd's peercred socket, when it listens on the controller. trixd reads who connects from the connection, so no password is sent and no ini is needed. Its token is cached in `~/.trixd/token`. An account the socket refuses goes on to the next step.
+3. Otherwise the OnDemand account in `/trinity/local/ondemand/3.0/config/trixd.ini`, when the person can read it. Its token is cached in `~/.trixd/token` too.
+4. With none of these, the app shows a password prompt and signs in at `/api/v1/auth/token`. It writes `~/.trixd/trixd.ini` and `~/.trixd/token` and does not store the password. When trixd refuses, the files that were there stay as they were. With no ini readable the prompt asks for trixd's address as host:port: left empty it is `localhost:7071` over http, and a typed one is asked over https.
+
+A valid token in `~/.trixd/token` comes before every step, the peercred socket included: it is used, and nothing is asked, while it has not expired and was issued to the account this order picks; the names are compared without regard to case. There is one token file, as the luna command line keeps one; whichever step signs in, the peercred socket included, writes its token there and overwrites what was there.
+
+trixd's address comes from `[API] ENDPOINT`, `PROTOCOL` and `VERIFY_CERTIFICATE` of the ini that is read: the person's own, else the OnDemand one. Only with no ini readable does the app use `localhost:7071` over http. The peercred socket is `/run/trixd/peercred.sock`. A sign-in that fails and a trixd that does not answer name the address and the socket that were tried, on the page and in the answer to the page's own calls.
+
+An account the peercred socket refuses goes on to the next source: the OnDemand account, then the password prompt. A refusal from any other source ends there. A call trixd answers with 401 drops the cached token, starts the order again, signs in once and is resent, unless the 401 is Luna asking for the person's own Luna sign-in. A refused sign-in answers 401 with trixd's message, never 500. A trixd that does not answer, or answers 503 because it cannot sign anybody in at that moment, is not a refusal: the app answers 503, and the page offers to try again where trixd itself answered 503. Once signed in, an error trixd answers a call with, as when the person's role does not allow it, reaches the browser with trixd's status and message. Each page names the account it uses.
+
+The slurm app changes the cluster's Slurm configuration, so it asks trixd which role the signed-in person holds (`GET /api/v1/auth/whoami`) and is shown only to a `manager` or the OnDemand account; anybody else gets 403 with the role they hold.
+
+The code is `trixd_client.py`, the same file in both apps; the paths it uses are in each app's `constant.py`. The tests in `tests/` fail when the copies differ.
+
 ## Packaging
 CI builds one pip package that holds every app's backend together with its built frontend:
 1. `frontend-build` reads `frontends.txt`. For each app listed there it runs `npm ci` and `npm run build` in `<app>/frontend/`, and copies the build into `<app>/app/assets/`.

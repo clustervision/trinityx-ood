@@ -32,13 +32,22 @@ import os
 
 home_dir = os.path.expanduser("~")
 if os.path.exists(home_dir) and os.access(home_dir, os.R_OK | os.W_OK):
-    TOKEN_FILE = f"{home_dir}/.luna-token.dat"
+    HOME_ERROR = None
 else:
-    TOKEN_FILE = {
-        "error": f"The home directory '{home_dir}' does not exist or lacks read/write permissions."
-    }
+    HOME_ERROR = f"The home directory '{home_dir}' does not exist or lacks read/write permissions."
 
 INI_FILE = "/trinity/local/ondemand/3.0/config/luna.ini"
 LICENSE = "/trinity/local/ondemand/3.0/LICENSE.txt"
+
+# A person's own Luna login and token, where the luna command line keeps them.
+PERSON_INI_FILE = '~/.luna/luna.ini'
+PERSON_TOKEN_FILE = '~/.luna/token'
+LUNA_TIMEOUT = 10
+# The login form reads Luna's address from the luna command line's own luna.ini when the
+# OnDemand one is not readable; with neither, an empty field means luna access login's default.
+CLI_INI_FILE = '/trinity/local/luna/cli/config/luna.ini'
+LUNA_DEFAULT_ENDPOINT = 'localhost:7050'
+LUNA_DEFAULT_PROTOCOL = 'https'
+
 LOG_FILE = "/var/log/luna/luna2-web.log"
 APP_STATE = True # False for Development, True for Production

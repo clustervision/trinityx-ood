@@ -43,17 +43,20 @@ import re
 from collections import defaultdict
 from configparser import RawConfigParser
 
+import jwt
 import requests
 from flask import Flask, render_template, jsonify, abort, url_for, request
 from luna.boot import Boot
 
 from constant import (
-    INI_FILE, TOKEN_FILE, LICENSE, SOL_GRAB_URL, SOL_GRAB_TIMEOUT, APP_STATE,
+    INI_FILE, LICENSE, SOL_GRAB_URL, SOL_GRAB_TIMEOUT, APP_STATE,
 )
+import credentials
 
 requests.packages.urllib3.disable_warnings()
 
 app = Flask(__name__, static_folder="app/assets", static_url_path="/app/assets", template_folder="app")
+TABLE_CAP = 'Node Boot'
 
 _NODE_NAME_RE = re.compile(r'^[A-Za-z0-9_.-]+$')  # matches STRICT_NAMES-style node names
 
@@ -64,47 +67,72 @@ _NODE_NAME_RE = re.compile(r'^[A-Za-z0-9_.-]+$')  # matches STRICT_NAMES-style n
 _BOOT = Boot.__new__(Boot)
 
 # ---------------------------------------------------------------------------
-# Luna API client — read luna.ini, cache a token, refresh once on 401/403.
+# Luna API client — read luna.ini, cache a token, sign in again once on 401.
 # ---------------------------------------------------------------------------
+
+def _ran_out(token: str) -> bool:
+    """
+    Whether a token is past the expiry in its own claims, read without Luna's signing
+    key. A token that cannot be read counts as run out; Luna decides on every call anyway.
+    """
+    try:
+        jwt.decode(token, options={'verify_signature': False, 'verify_exp': True, 'require': ['exp']})
+    except jwt.exceptions.PyJWTError:
+        return True
+    return False
+
 
 class LunaAPI:
     def __init__(self):
+        self.source, ini_file, self.token_file = credentials.choose(INI_FILE)
+        self._token = None
+        if self.source == credentials.LOGIN:
+            raise credentials.Refused(credentials.NOT_LOGGED_IN)
         p = RawConfigParser()
-        p.read(INI_FILE)
+        p.read(ini_file)
         a = p['API']
         self.base = f"{a['PROTOCOL']}://{a['ENDPOINT']}"
         self.user = a['USERNAME']
-        self.password = a['PASSWORD']
+        # a person's own login holds no password: their token is renewed instead
+        self.password = a['PASSWORD'] if self.source == credentials.CONFIG else None
         self.verify = str(a.get('VERIFY_CERTIFICATE', 'False')).lower() in ('y', 'yes', 'true')
-        self._token = None
-
-    def _token_path_ok(self):
-        return isinstance(TOKEN_FILE, str)
 
     def _load_cached(self):
         if self._token:
             return self._token
-        if self._token_path_ok() and os.path.isfile(TOKEN_FILE):
-            with open(TOKEN_FILE, encoding='utf-8') as fh:
-                self._token = fh.read().strip() or None
+        self._token = credentials.held(self.source, self.token_file) or None
         return self._token
 
     def _new_token(self):
-        r = requests.post(f'{self.base}/token', json={'username': self.user, 'password': self.password},
-                          timeout=5, verify=self.verify)
-        r.raise_for_status()
-        self._token = r.json()['token']
-        if self._token_path_ok():
-            with open(TOKEN_FILE, 'w', encoding='utf-8') as fh:
-                fh.write(self._token)
-            os.chmod(TOKEN_FILE, 0o600)
+        app.logger.info('Signing in to Luna with %s', credentials.describe(self.source))
+        if self.source != credentials.CONFIG:
+            self._token = credentials.renew(self.base, self.token_file, self.verify)
+            return self._token
+        try:
+            r = requests.post(f'{self.base}/token', json={'username': self.user, 'password': self.password},
+                              timeout=5, verify=self.verify)
+            body = r.json() if r.content else {}
+        except (requests.exceptions.RequestException, ValueError) as error:
+            raise credentials.Unanswered(f'Luna did not answer at {self.base}/token: {error}') from error
+        if 'token' not in body:
+            raise credentials.Refused(body.get('message') or f'Luna answered {r.status_code}')
+        self._token = body['token']
+        credentials.hold(self._token)
         return self._token
 
+    def token(self):
+        # a token past its own expiry is replaced before it is sent, as the other Luna
+        # apps do: a login Luna will not renew then ends at the login form
+        cached = self._load_cached()
+        if cached and not _ran_out(cached):
+            return cached
+        return self._new_token()
+
     def get(self, path):
-        token = self._load_cached() or self._new_token()
+        token = self.token()
         url = f'{self.base}{path}'
         r = requests.get(url, headers={'x-access-tokens': token}, timeout=8, verify=self.verify)
-        if r.status_code in (401, 403):
+        if r.status_code == 401:
             token = self._new_token()
             r = requests.get(url, headers={'x-access-tokens': token}, timeout=8, verify=self.verify)
         r.raise_for_status()
@@ -368,9 +396,41 @@ def _app_url():
     return full_url_app[:-1]
 
 
+@app.before_request
+def luna_gate():
+    """
+    Nobody logged in to Luna yet: the login form, or a message for the page's own calls.
+    """
+    if request.path.startswith('/app/assets/') or request.endpoint == 'luna_login':
+        return None
+    if credentials.choose(INI_FILE)[0] == credentials.LOGIN:
+        return credentials.refused(request, TABLE_CAP, INI_FILE,
+                                   credentials.Refused(credentials.NOT_LOGGED_IN))
+    return None
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def luna_login():
+    """
+    Log in to Luna as yourself, as luna access login does.
+    """
+    return credentials.login_page(request, TABLE_CAP, INI_FILE)
+
+
+@app.errorhandler(credentials.Refused)
+def luna_refused(refusal):
+    """
+    Luna turned the sign-in down: the person sees why, never an HTTP 500.
+    """
+    return credentials.refused(request, TABLE_CAP, INI_FILE, refusal)
+
+
 @app.route('/', methods=['GET'])
 def home():
-    return render_template("index.html", APP_URL=_app_url())
+    luna = LunaAPI()
+    # a refused sign-in shows at once, as the login form or Luna's message
+    luna.token()
+    return credentials.show_source(render_template("index.html", APP_URL=_app_url()), luna.source)
 
 
 @app.route('/api/status', methods=['GET'])
