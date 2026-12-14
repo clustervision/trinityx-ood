@@ -735,6 +735,7 @@ export default {
     const toastClass = ref("");
     const isFetchingNodes = ref(false);
     const nodeFetchProgress = ref("");
+    const relabelProgress = ref("");
 
     let nodeEventSource: EventSource | null = null;
 
@@ -1129,6 +1130,43 @@ export default {
       }
     };
 
+    // Through trixd a settings save answers with the relabelling of the rule files, a batch
+    // of nodes per event: the page shows how far it is and which batch failed.
+    const followRelabel = async (body: ReadableStream<Uint8Array>, name: string, answer: boolean) => {
+      const reader = body.getReader();
+      const decoder = new TextDecoder();
+      let pending = "";
+      let failed = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, { stream: true });
+        const blocks = pending.split("\n\n");
+        pending = blocks.pop() || "";
+        for (const block of blocks) {
+          const [first, second] = block.split("\n");
+          const kind = first.replace("event: ", "");
+          const data = JSON.parse(second.replace("data: ", ""));
+          if (kind === "batch") {
+            relabelProgress.value = `Relabelling nodes: ${data.processed}/${data.total} (batch ${data.batch} of ${data.batches})`;
+            data.data.filter((result: resetObject) => !result.status).forEach((result: resetObject) => {
+              failed += 1;
+              error_message.value.push(`ERROR :: Global[${name}] for ${result.hostname} is ${result.message}.`);
+            });
+          } else if (kind === "error") {
+            relabelProgress.value = "";
+            error_message.value.push(`ERROR :: ${data.message}`);
+          } else if (kind === "done") {
+            relabelProgress.value = "";
+            Toast(
+              failed ? `Global[${name}] is set to [${answer}]; ${failed} nodes were not relabelled.` : `Global[${name}] is set to [${answer}] for All Nodes.`,
+              failed ? "bg-secondary" : "bg-success"
+            );
+          }
+        }
+      }
+    };
+
     const setGlobalSettings = async (event: Event) => {
       error_message.value = [];
 
@@ -1156,10 +1194,20 @@ export default {
       const payload = { hw: { [checkboxName]: isChecked } };
 
       try {
-        const response = await axios.post(
-          `${apiBaseUrl.value}/set_global`,
-          payload
-        );
+        const answered = await fetch(`${apiBaseUrl.value}/set_global`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (answered.body && (answered.headers.get("Content-Type") || "").includes("text/event-stream")) {
+          await followRelabel(answered.body, name, answer);
+          return;
+        }
+        const response = { status: answered.status, data: await answered.json() };
+        if (!answered.ok) {
+          Toast(`ERROR :: ${response.data.response}`, "bg-secondary");
+          return;
+        }
 
         if (response.status === 200) {
           error_str = response.data.response;
@@ -1242,6 +1290,7 @@ export default {
       error_message,
       isFetchingNodes,
       nodeFetchProgress,
+      relabelProgress,
     };
   },
 };
@@ -1432,6 +1481,10 @@ export default {
 
     <div v-if="isFetchingNodes" class="alert alert-info" role="alert">
       {{ nodeFetchProgress }}
+    </div>
+
+    <div v-if="relabelProgress" class="alert alert-info" role="alert">
+      {{ relabelProgress }}
     </div>
 
     <div class="row node_pan">

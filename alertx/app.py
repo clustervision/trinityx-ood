@@ -31,13 +31,15 @@ __email__       = 'sumit.sharma@clustervision.com'
 __status__      = 'Development'
 
 import os
+import socket
 import sys
+from urllib.parse import urlsplit
 import requests
 import urllib3
 import json
-from flask import Flask, render_template, request, jsonify, stream_with_context, Response
+from flask import Flask, render_template, request, jsonify, stream_with_context, Response, g
 from flask_cors import CORS
-from constant import LICENSE, APP_STATE, INI_FILE
+from constant import LICENSE, APP_STATE, INI_FILE, RELABEL_BATCH_SIZE, TRIXD_REACH_TIMEOUT
 from log import Log
 import rest
 import luna_rest
@@ -117,26 +119,44 @@ def proxy_post():
         return jsonify({'error': str(e)}), 500
 
 
+def trixd_answers() -> bool:
+    """
+    Something accepts a connection at trixd's address. Who is signed in plays no part.
+    """
+    where = trixd_client.place()
+    try:
+        address = urlsplit(f"{where['protocol']}://{where['endpoint']}")
+        port = address.port or (443 if where['protocol'] == 'https' else 80)
+        socket.create_connection((address.hostname, port), timeout=TRIXD_REACH_TIMEOUT).close()
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def trixd_here() -> bool:
     """
-    trixd runs here when a trixd ini is readable or its peercred socket file exists; else
-    the tile talks to Luna, as it did before trixd.
+    trixd is the path whenever it can be reached; only without it does the tile talk to
+    Luna, as it did before trixd. Asked once per request, so one request never uses both.
     """
-    return trixd_client.choose(trixd_client.place()) != trixd_client.LOGIN
+    if 'trixd_here' not in g:
+        g.trixd_here = trixd_answers()
+    return g.trixd_here
 
 
 def rules_client():
     """
-    The rules through trixd where it runs here, else through Luna.
+    The rules through trixd, else through Luna; one client per request.
     """
-    return rest.Rest() if trixd_here() else luna_rest.Rest()
+    if 'rules_client' not in g:
+        g.rules_client = rest.Rest() if trixd_here() else luna_rest.Rest()
+    return g.rules_client
 
 
 @app.before_request
 def sign_in_gate():
     """
-    Nobody to sign in as yet: trixd's password prompt where trixd runs, else Luna's login,
-    as the Luna tiles ask for it; for the page's own calls, the reason.
+    Nobody to sign in as yet: trixd's password prompt where trixd answers, else Luna's
+    login, as the Luna tiles ask for it; for the page's own calls, the reason.
     """
     if request.path.startswith('/app/assets/'):
         return None
@@ -274,7 +294,12 @@ def save_config():
     """
     This method to show the monitor status and queue.
     """
-    status, response = rules_client().post_rules(data=request.json)
+    rules = request.get_json(silent=True)
+    if not isinstance(rules, dict) or not isinstance(rules.get('groups'), list):
+        return jsonify({FAILURE: 'Nothing was saved: the rules sent are not a document with a list of groups.'}), 400
+    if not rest.Rest.by_category(rules)['groups'] and request.args.get('empty') != 'confirmed':
+        return jsonify({FAILURE: 'Nothing was saved: this save removes every generic and service rule and was not confirmed.'}), 409
+    status, response = rules_client().post_rules(data=rules)
     return jsonify({"response": response}), status
 
 
@@ -314,10 +339,42 @@ def get_global():
 @app.route('/set_global', methods=['POST'])
 def set_global():
     """
-    This method will save the global settings for the Node Hardware.
+    This method will save the global settings for the Node Hardware. Through trixd the
+    answer is a stream: the relabelling of the rule files held, batch by batch.
     """
-    status, response = rules_client().post_global_hw(data=request.json)
-    return jsonify({"response": response}), status
+    client = rules_client()
+    if not trixd_here():
+        status, response = client.post_global_hw(data=request.json)
+        return jsonify({"response": response}), status
+    labels, nodes = client.post_global_hw(data=request.json)
+    return Response(
+        stream_with_context(relabel_events(client, labels, nodes)),
+        mimetype="text/event-stream",
+        headers={ "Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
+    )
+
+
+def relabel_events(client, labels: dict, nodes: list):
+    """
+    Relabel the nodes' hardware rule files in batches, an event per batch. The first batch
+    trixd does not take ends it: the later ones would wait for the same failure.
+    """
+    total = len(nodes)
+    batches = -(-total // RELABEL_BATCH_SIZE)
+    processed = 0
+    yield sse_event("meta", {"status": True, "total": total, "batch_size": RELABEL_BATCH_SIZE})
+    for number, batch in enumerate(chunk_list(nodes, RELABEL_BATCH_SIZE), start=1):
+        try:
+            answers = client.patch_hw_rules([{'node': node, **labels} for node in batch])
+        except (trixd_client.Refused, trixd_client.Declined) as failure:
+            why = trixd_client.reason(failure) if isinstance(failure, trixd_client.Refused) else str(failure)
+            yield sse_event("error", {"status": False, "batch": number, "batches": batches, "nodes": batch, "processed": processed, "total": total,
+                                      "message": f"Batch {number} of {batches} ({batch[0]} to {batch[-1]}) failed: {why}. "
+                                                 f"{processed} of {total} nodes were relabelled before it; save the setting again to relabel them all."})
+            return
+        processed += len(batch)
+        yield sse_event("batch", {"status": True, "data": answers, "batch": number, "batches": batches, "processed": processed, "total": total})
+    yield sse_event("done", {"status": True, "processed": processed, "total": total})
 
 
 @app.route('/license', methods=['GET'])

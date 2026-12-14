@@ -50,8 +50,12 @@ TRIXD_DEFAULT_SOCKET = '/run/trixd/peercred.sock'
 TRIXD_DEFAULT_ENDPOINT = 'localhost:7071'
 TRIXD_DEFAULT_PROTOCOL = 'http'
 TRIXD_TIMEOUT = 10
-# A settings save relabels every node's hardware rule file in one call; its time grows with them.
-RELABEL_SECONDS_PER_NODE = 0.01
+# How long a connection to trixd may take before the app calls Luna instead.
+TRIXD_REACH_TIMEOUT = 2
+# A settings save relabels the hardware rule files a batch of nodes per call; each call's
+# time limit grows with its nodes.
+RELABEL_SECONDS_PER_NODE = 0.1
+RELABEL_BATCH_SIZE = 100
 
 LOG_DIR = '/var/log/luna'
 TRIX_CONFIG = '/trinity/local/etc/prometheus_server/rules/trix.rules'

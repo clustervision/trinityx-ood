@@ -27,12 +27,12 @@ One file is chosen. When Luna refuses its account, the app shows Luna's message 
 The code is `credentials.py`, the same file in every Luna app; the paths it uses are in each app's `constant.py`. The tests in `tests/` fail when the copies of `credentials.py` differ.
 
 ## Which trixd account a trixd app uses
-The users and slurm apps talk to trixd only. Luna data reaches them through trixd's forward, `/api/v1/luna/...`, never from Luna itself. The alertx app does the same where trixd runs: where none of steps 1 to 3 below applies, it calls Luna itself, as it did before trixd, with the Luna apps' account and login described above. The apps pick the trixd account in this order:
+The users, slurm and alertx apps talk to trixd. Luna data reaches them through trixd's forward, `/api/v1/luna/...`, never from Luna itself. The alertx app alone has a fallback: when nothing accepts a connection at trixd's address, because trixd is not installed or does not run, it calls Luna itself for that request, reads and saves alike, as it did before trixd, with the Luna apps' account and login described above. Who is signed in plays no part in that: with trixd reachable, a person without a trixd account gets the password prompt of step 4, not Luna. The apps pick the trixd account in this order:
 
 1. The person's own trixd login, `~/.trixd/trixd.ini`, with its token in `~/.trixd/token`. It holds the address and the name, never the password. trixd does not renew a token yet: when the token is missing, has expired or is refused, the app asks the peercred socket for a token of the same account, and when the socket refuses or signs in another account the person logs in again at the password prompt. The OnDemand account is not used for a person who has their own login.
 2. Otherwise the signed-in person, through trixd's peercred socket, when it listens on the controller. trixd reads who connects from the connection, so no password is sent and no ini is needed. Its token is cached in `~/.trixd/token`. An account the socket refuses goes on to the next step.
 3. Otherwise the OnDemand account in `/trinity/local/ondemand/3.0/config/trixd.ini`, when the person can read it. Its token is cached in `~/.trixd/token` too.
-4. With none of these, the users and slurm apps show a password prompt and sign in at `/api/v1/auth/token`. They write `~/.trixd/trixd.ini` and `~/.trixd/token` and do not store the password. When trixd refuses, the files that were there stay as they were. With no ini readable the prompt asks for trixd's address as host:port: left empty it is `localhost:7071` over http, and a typed one is asked over https.
+4. With none of these, the apps show a password prompt and sign in at `/api/v1/auth/token`. They write `~/.trixd/trixd.ini` and `~/.trixd/token` and do not store the password. When trixd refuses, the files that were there stay as they were. With no ini readable the prompt asks for trixd's address as host:port: left empty it is `localhost:7071` over http, and a typed one is asked over https.
 
 A valid token in `~/.trixd/token` comes before every step, the peercred socket included: it is used, and nothing is asked, while it has not expired and was issued to the account this order picks; the names are compared without regard to case. There is one token file, as the luna command line keeps one; whichever step signs in, the peercred socket included, writes its token there and overwrites what was there.
 
@@ -61,6 +61,11 @@ The users app manages the cluster directory, trixd's roles and Luna's usergroups
 - Someone Luna does not show every usergroup to is shown the usergroups of their own whose members Luna lets them read.
 - An edit of a usergroup that is gone is refused; it is not created again.
 - `users/tests/test_live.py` runs the Luna code against a real trixd and Luna instead of the tests' stand-in. It is skipped unless asked for: on a controller, as a trixd manager who is a Luna admin, run `python -m pytest tests/test_live.py --live` in the `users` folder. It changes only a usergroup, a user and a directory group it makes itself, and removes them. The directory keeps the home folder of a deleted user, so the test has that folder made in the temporary folder.
+
+## Alert rules
+- AlertX owns its two rule files and their two groups, `trinityx` (generic) and `service_trinityx` (service): a save writes every rule into one of these two, so groups of another name are flattened into them and a group's `interval` and `limit` are dropped.
+- A save that leaves no rule at all is asked about first, and one that is not a document with a list of groups is refused.
+- Through trixd, a change of the global hardware settings relabels the hardware rule files in batches of 100 nodes. The page shows how far it is; a batch that fails is named with its first and last node and ends the relabelling, and saving the setting again relabels every node.
 
 ## Packaging
 CI builds one pip package that holds every app's backend together with its built frontend:

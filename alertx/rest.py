@@ -42,7 +42,7 @@ from constant import RELABEL_SECONDS_PER_NODE, TRIXD_TIMEOUT
 class Rest():
     """
     The Prometheus rules from trixd's prometheus plugin, and Luna's nodes through trixd's
-    forward to Luna, where trixd runs here; luna_rest.py calls Luna where it does not. The page keeps the shapes Luna's
+    forward to Luna; luna_rest.py calls Luna where trixd cannot be reached. The page keeps the shapes Luna's
     export and import plugins answered, so the rules are translated here.
     """
 
@@ -58,16 +58,13 @@ class Rest():
         self.security = self.trixd.verify
         urllib3.disable_warnings()
         self.session = Session()
-        self.retries = Retry(
-            total= 60,
-            backoff_factor=0.1,
-            status_forcelist=[502, 503, 504],
-            allowed_methods={'GET', 'POST'},
-        )
-        self.session.mount('https://', HTTPAdapter(max_retries=self.retries))
-        # trixd answers 502 when it refuses a rules call itself; retrying would hold the page
-        self.session.mount(self.prometheus, HTTPAdapter(max_retries=Retry(
-            total=60, backoff_factor=0.1, status_forcelist=[503, 504], allowed_methods={'GET', 'POST'})))
+        # trixd's own refusals are shown at once: only a read is asked again, briefly, and
+        # the last answer reaches the page with trixd's message
+        trixd_retries = Retry(
+            total=2, connect=0, read=0, backoff_factor=0.5, status_forcelist=[503, 504], allowed_methods={'GET'},
+            raise_on_status=False, respect_retry_after_header=False)
+        for mount in (self.prometheus, self.daemon):
+            self.session.mount(mount, HTTPAdapter(max_retries=trixd_retries))
         # a token trixd no longer takes is replaced once and the call resent
         self.session.hooks['response'].append(self.trixd.resend_on_401)
 
@@ -248,8 +245,10 @@ class Rest():
             answers = http_response.json().get('nodes') or []
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
             raise trixd_client.Unanswered(f'trixd did not answer: {error}') from error
-        except requests.exceptions.JSONDecodeError:
-            answers = []
+        except requests.exceptions.JSONDecodeError as error:
+            # no answer per node: nothing says the save happened
+            raise trixd_client.Declined('trixd answered the save with something other than its answer per node, '
+                                        'so the hardware rules may not be saved', 502) from error
         response = []
         for answer in answers:
             result = {'hostname': answer.get('node'), 'status': answer.get('ok') is True}
@@ -298,8 +297,9 @@ class Rest():
 
     def post_global_hw(self, data=None):
         """
-        Replace the settings in trixd, then relabel every hardware rule file trixd holds
-        with them, as Luna's import did; a value not sent is false, as Luna stored it.
+        Replace the settings in trixd; a value not sent is false, as Luna stored it. Answers
+        the settings and the nodes whose hardware rule files trixd holds: trixd leaves those
+        as written, and Luna's import relabelled every one, so the caller does.
         """
         headers = {'x-access-tokens': self.get_token(), 'Content-Type':'application/json'}
         daemon_url = f'{self.prometheus}/settings'
@@ -319,6 +319,4 @@ class Rest():
             nodes = [entry.get('node') for entry in held.json().get('nodes') or []]
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
             raise trixd_client.Unanswered(f'trixd did not answer: {error}') from error
-        if not nodes:
-            return 200, []
-        return 200, self.patch_hw_rules([{'node': node, **hw} for node in nodes])
+        return hw, nodes
