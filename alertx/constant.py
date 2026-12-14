@@ -29,17 +29,15 @@ __email__       = "sumit.sharma@clustervision.com"
 __status__      = "Development"
 
 
-import os
-
-# Luna, where trixd does not run here: the account the installer renders, and its token.
-home_dir = os.path.expanduser("~")
-if os.path.exists(home_dir) and os.access(home_dir, os.R_OK | os.W_OK):
-    TOKEN_FILE = f"{home_dir}/.luna-token.dat"
-else:
-    TOKEN_FILE = {
-        "error": f"The home directory '{home_dir}' does not exist or lacks read/write permissions."
-    }
+# Luna, where trixd does not run here: the OnDemand account, and a person's own Luna login
+# and token, where the luna command line keeps them; the Luna tiles read the same files.
 INI_FILE = '/trinity/local/ondemand/3.0/config/luna.ini'
+PERSON_INI_FILE = '~/.luna/luna.ini'
+PERSON_TOKEN_FILE = '~/.luna/token'
+LUNA_TIMEOUT = 10
+CLI_INI_FILE = '/trinity/local/luna/cli/config/luna.ini'
+LUNA_DEFAULT_ENDPOINT = 'localhost:7050'
+LUNA_DEFAULT_PROTOCOL = 'https'
 
 LICENSE = '/trinity/local/ondemand/3.0/LICENSE.txt'
 
@@ -52,6 +50,8 @@ TRIXD_DEFAULT_SOCKET = '/run/trixd/peercred.sock'
 TRIXD_DEFAULT_ENDPOINT = 'localhost:7071'
 TRIXD_DEFAULT_PROTOCOL = 'http'
 TRIXD_TIMEOUT = 10
+# A settings save relabels every node's hardware rule file in one call; its time grows with them.
+RELABEL_SECONDS_PER_NODE = 0.01
 
 LOG_DIR = '/var/log/luna'
 TRIX_CONFIG = '/trinity/local/etc/prometheus_server/rules/trix.rules'

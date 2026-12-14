@@ -17,8 +17,10 @@ import requests
 from conftest import load
 
 app, trixd_client = load('alertx', 'app', 'trixd_client')
-# the Luna path's module, which app imports where the tile has one
+# the Luna path's modules; None on a build without the Luna path, so that these tests fail
+# there on their assertions rather than in their setup
 luna_rest = getattr(app, 'luna_rest', None)
+credentials = getattr(app, 'credentials', None)
 
 NOWHERE = {'endpoint': 'localhost:7071', 'protocol': 'http', 'verify': False,
            'socket': '/run/trixd/peercred.sock', 'file': None}
@@ -41,6 +43,17 @@ class Answer:
         return self.body
 
 
+class NotJson(Answer):
+    """An answer whose body is not JSON."""
+
+    def __init__(self, status: int):
+        super().__init__(status, {}, 'text/plain')
+        self.text, self.content = 'not json', b'not json'
+
+    def json(self) -> dict:
+        raise requests.exceptions.JSONDecodeError('Expecting value', 'not json', 0)
+
+
 @pytest.fixture
 def source(monkeypatch):
     """The account the page signs in to trixd with; peercred unless a test says otherwise."""
@@ -60,11 +73,12 @@ def client(source):
 @pytest.fixture
 def trixd(monkeypatch):
     """trixd behind the page: each call is answered by what the test gives for its address,
-    and recorded in stand_in.calls as (method, address, body)."""
+    and recorded in stand_in.calls as (method, address, body), its time limit in stand_in.timeouts."""
     def stand_in(answers):
         def sender(method):
             def send(self, url, **sent):
                 stand_in.calls.append((method, url, sent.get('json')))
+                stand_in.timeouts.append(sent.get('timeout'))
                 answer = answers(url) if callable(answers) else answers
                 if isinstance(answer, Exception):
                     raise answer
@@ -73,6 +87,7 @@ def trixd(monkeypatch):
         for method in ('get', 'post', 'patch'):
             monkeypatch.setattr(requests.Session, method, sender(method))
     stand_in.calls = []
+    stand_in.timeouts = []
     return stand_in
 
 
@@ -135,26 +150,32 @@ def test_a_trixd_that_does_not_answer_is_a_503_naming_the_address_and_the_socket
 
 @pytest.fixture
 def luna(source, tmp_path, monkeypatch):
-    """No trixd here: no trixd ini and no peercred socket, and the luna.ini the installer renders."""
+    """No trixd here: no trixd ini and no peercred socket, no Luna login of the person's own,
+    and the luna.ini the installer renders for OnDemand."""
     source['source'] = trixd_client.LOGIN
+    monkeypatch.setenv('HOME', str(tmp_path))
     ini = tmp_path / 'luna.ini'
     ini.write_text('[API]\nUSERNAME = luna\nPASSWORD = secret\nENDPOINT = localhost:7050\n'
                    'PROTOCOL = http\nVERIFY_CERTIFICATE = false\n')
-    if luna_rest is not None:
-        monkeypatch.setattr(luna_rest, 'INI_FILE', str(ini))
-        monkeypatch.setattr(luna_rest, 'TOKEN_FILE', str(tmp_path / 'token'))
+    for module in [module for module in (app, luna_rest) if module is not None]:
+        monkeypatch.setattr(module, 'INI_FILE', str(ini), raising=False)
+    if credentials is not None:
+        monkeypatch.setattr(credentials, '_ondemand_token', '')
+    return ini
 
 
 def test_with_no_trixd_here_every_route_reaches_luna_as_before_trixd(client, trixd, luna):
     def answers(url):
         if url.endswith('/token'):
             return Answer(201, {'token': 'a luna token'})
-        return Answer(200, {'hw': {'nhc': False, 'disabled': False}, 'groups': []}, 'text/plain')
+        if url.endswith('/import/prometheus_rules'):
+            return Answer(201, {}, 'text/plain')
+        return Answer(200, {'hw': {'nhc': False, 'disabled': False}, 'groups': []})
     trixd(answers)
     for route in READS:
-        assert client.get(route).status_code != 401, route
+        assert client.get(route).status_code == 200, route
     for route in WRITES:
-        assert client.post(route, json={}).status_code != 401, route
+        assert client.post(route, json={}).status_code == 200, route
     asked = sorted({address.split('?')[0] for _, address, _ in trixd.calls})
     assert asked == ['http://localhost:7050/export/prometheus_hw_rules',
                      'http://localhost:7050/export/prometheus_rules',
@@ -165,13 +186,25 @@ def test_with_no_trixd_here_every_route_reaches_luna_as_before_trixd(client, tri
                      'http://localhost:7050/token']
 
 
-def test_with_no_trixd_here_the_page_asks_for_no_trixd_login(client, luna, monkeypatch):
+def test_with_no_trixd_here_the_page_asks_for_no_trixd_login(client, trixd, luna, monkeypatch):
+    trixd(Answer(201, {'token': 'a luna token'}))
     monkeypatch.setattr(app.Helper, 'app_url', lambda self, request: {
         'PROMQL_URL': 'p', 'APP_URL': 'a', 'ALERT_URL': 'l'})
     monkeypatch.setattr(app, 'render_template', lambda *args, **kwargs: '<html><body></body></html>')
     answer = client.get('/')
     assert answer.status_code == 200
     assert 'trixd' not in answer.get_data(as_text=True)
+
+
+def test_with_no_trixd_and_no_luna_account_the_page_gets_lunas_login(client, luna):
+    """As the Luna tiles do: the page's calls get the reason under their key, the page the form."""
+    luna.unlink()
+    for route in READS:
+        answer = client.get(route)
+        assert (answer.status_code, answer.get_json()) == (401, {'response': 'You are not logged in to Luna'}), route
+    page = client.get('/', headers={'Accept': 'text/html'})
+    assert page.status_code == 401
+    assert 'Luna login' in page.get_data(as_text=True) and 'name="password"' in page.get_data(as_text=True)
 
 
 def test_a_refused_sign_in_on_a_call_is_a_401_under_the_pages_key(client, monkeypatch):
@@ -317,8 +350,78 @@ def test_a_settings_save_relabels_every_rule_file_held_as_luna_did(client, trixd
     assert answer.get_json() == {'response': [{'hostname': 'node001', 'status': True}]}
 
 
-def test_trixd_refusing_a_rules_call_with_502_is_not_retried(source):
+def test_trixd_refusing_a_rules_call_with_502_is_not_retried(source, monkeypatch):
+    """The shared retry rule holds for https only, so trixd is reached over https here."""
     rest, = load('alertx', 'rest')
+    monkeypatch.setattr(rest.trixd_client, 'place', lambda: {**NOWHERE, 'protocol': 'https'})
     session = rest.Rest().session
-    adapter = session.get_adapter('http://localhost:7071/api/v1/prometheus/rules')
-    assert 502 not in (adapter.max_retries.status_forcelist or ())
+    rules = session.get_adapter('https://localhost:7071/api/v1/prometheus/rules').max_retries
+    forward = session.get_adapter('https://localhost:7071/api/v1/luna/config/node').max_retries
+    assert 502 not in (rules.status_forcelist or ())
+    assert 502 in (forward.status_forcelist or ())
+
+
+def test_a_save_leaves_out_a_category_with_no_rules(client, trixd):
+    trixd(Answer(200, {}, 'text/plain'))
+    service = {**RULE, 'labels': {'category': 'service'}}
+    client.post('/save_config', json={'groups': [{'name': 'trinityx', 'rules': [service]}]})
+    assert trixd.calls[-1][2] == {'groups': [{'name': 'service_trinityx', 'rules': [service]}]}
+
+
+def test_a_node_without_rules_reaches_the_page_with_why(client, trixd):
+    trixd(Answer(200, {'nodes': [{'node': 'node001', 'exists': False}]}))
+    answer = client.get('/get_nodes/node001')
+    assert answer.get_json() == [{'hostname': 'node001', 'status': False,
+                                  'message': 'No hardware rules are held for node001.'}]
+
+
+def test_what_trixd_refuses_on_a_nodes_rules_reaches_the_page_with_its_status(client, trixd):
+    trixd(Answer(403, {'message': 'this needs reader; you hold none'}))
+    answer = client.get('/get_nodes/node001')
+    assert (answer.status_code, answer.get_json()) == (403, {'response': 'this needs reader; you hold none'})
+
+
+def test_a_settings_save_stops_where_trixd_refuses_the_list_of_held_files(client, trixd):
+    def answers(url):
+        if url.endswith('/hw-rules-held'):
+            return Answer(403, {'message': 'this needs reader; you hold none'})
+        return Answer(200, {'settings': {'hw': {'nhc': True, 'disabled': False}}})
+    trixd(answers)
+    answer = client.post('/set_global', json={'hw': {'nhc': True}})
+    assert (answer.status_code, answer.get_json()) == (403, {'response': 'this needs reader; you hold none'})
+    assert not [call for call in trixd.calls if call[1].endswith('/hw-rules')]
+
+
+def test_a_settings_save_with_no_rule_file_held_relabels_nothing(client, trixd):
+    def answers(url):
+        if url.endswith('/hw-rules-held'):
+            return Answer(200, {'nodes': []})
+        return Answer(200, {'settings': {'hw': {'nhc': True, 'disabled': False}}})
+    trixd(answers)
+    answer = client.post('/set_global', json={'hw': {'nhc': True}})
+    assert (answer.status_code, answer.get_json()) == (200, {'response': []})
+    assert [call[1] for call in trixd.calls] == ['http://localhost:7071/api/v1/prometheus/settings',
+                                                 'http://localhost:7071/api/v1/prometheus/hw-rules-held']
+
+
+def test_a_node_save_answered_without_json_is_no_node_answer(client, trixd):
+    trixd(NotJson(200))
+    answer = client.post('/save_nodes', json=[{'hostname': 'node001', 'force': True}])
+    assert (answer.status_code, answer.get_json()) == (200, {'response': []})
+
+
+def test_relabelling_many_rule_files_gets_longer_than_one_call(client, trixd):
+    held = [{'node': f'node{number:04}', 'digest': 'a'} for number in range(2000)]
+
+    def answers(url):
+        if url.endswith('/hw-rules-held'):
+            return Answer(200, {'nodes': held})
+        if url.endswith('/hw-rules'):
+            return Answer(200, {'nodes': []})
+        return Answer(200, {'settings': {'hw': {'nhc': True, 'disabled': False}}})
+    trixd(answers)
+    client.post('/set_global', json={'hw': {'nhc': True}})
+    limits = dict((call[1], timeout) for call, timeout in zip(trixd.calls, trixd.timeouts))
+    relabel = limits.get('http://localhost:7071/api/v1/prometheus/hw-rules')
+    settings = limits.get('http://localhost:7071/api/v1/prometheus/settings')
+    assert isinstance(relabel, tuple) and relabel[1] > settings

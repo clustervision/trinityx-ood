@@ -36,12 +36,13 @@ import urllib3
 from urllib3.util import Retry
 from log import Log
 import trixd_client
+from constant import RELABEL_SECONDS_PER_NODE, TRIXD_TIMEOUT
 
 
 class Rest():
     """
     The Prometheus rules from trixd's prometheus plugin, and Luna's nodes through trixd's
-    forward to Luna: this tile talks to trixd only. The page keeps the shapes Luna's
+    forward to Luna, where trixd runs here; luna_rest.py calls Luna where it does not. The page keeps the shapes Luna's
     export and import plugins answered, so the rules are translated here.
     """
 
@@ -129,7 +130,7 @@ class Rest():
         daemon_url = f'{self.prometheus}/rules'
         self.logger.debug(f'GET URL => {daemon_url}')
         try:
-            call = self.session.get(url=daemon_url, stream=True, headers=headers, timeout=5, verify=self.security)
+            call = self.session.get(url=daemon_url, stream=True, headers=headers, timeout=TRIXD_TIMEOUT, verify=self.security)
             self.logger.info(f'Response {call.content} & HTTP Code {call.status_code}')
             response_json = call.json()
             if 'message' in response_json:
@@ -155,7 +156,7 @@ class Rest():
         self.logger.info(f'PATCH URL => {daemon_url}')
         self.logger.debug(f'PATCH DATA => {data}')
         try:
-            http_response = self.session.patch(url=daemon_url, json=self.by_category(data), headers=headers, timeout=5, verify=self.security)
+            http_response = self.session.patch(url=daemon_url, json=self.by_category(data), headers=headers, timeout=TRIXD_TIMEOUT, verify=self.security)
             self.logger.info(f'Response {http_response.content} & HTTP Code {http_response.status_code}')
             if http_response.status_code >= 400:
                 # refused: the page shows the daemon's reason, with the daemon's status
@@ -207,7 +208,7 @@ class Rest():
                 daemon_url = f'{daemon_url}&detail=no'
         self.logger.debug(f'GET URL => {daemon_url}')
         try:
-            call = self.session.get(url=daemon_url, stream=True, headers=headers, timeout=5, verify=self.security)
+            call = self.session.get(url=daemon_url, stream=True, headers=headers, timeout=TRIXD_TIMEOUT, verify=self.security)
             self.logger.info(f'Response {call.content} & HTTP Code {call.status_code}')
             if call.status_code >= 400:
                 raise trixd_client.Declined(self.said(call), call.status_code)
@@ -238,7 +239,8 @@ class Rest():
         self.logger.info(f'PATCH URL => {daemon_url}')
         self.logger.debug(f'PATCH DATA => {nodes}')
         try:
-            http_response = self.session.patch(url=daemon_url, json={'nodes': nodes}, headers=headers, timeout=5, verify=self.security)
+            http_response = self.session.patch(url=daemon_url, json={'nodes': nodes}, headers=headers,
+                                               timeout=(TRIXD_TIMEOUT, TRIXD_TIMEOUT + len(nodes) * RELABEL_SECONDS_PER_NODE), verify=self.security)
             self.logger.info(f'Response {http_response.content} & HTTP Code {http_response.status_code}')
             if http_response.status_code >= 400:
                 # refused: the page shows the daemon's reason, with the daemon's status
@@ -277,7 +279,7 @@ class Rest():
         daemon_url = f'{self.prometheus}/settings'
         self.logger.debug(f'GET URL => {daemon_url}')
         try:
-            call = self.session.get(url=daemon_url, stream=True, headers=headers, timeout=5, verify=self.security)
+            call = self.session.get(url=daemon_url, stream=True, headers=headers, timeout=TRIXD_TIMEOUT, verify=self.security)
             self.logger.info(f'Response {call.content} & HTTP Code {call.status_code}')
             response_json = call.json()
             if 'message' in response_json:
@@ -306,12 +308,12 @@ class Rest():
         sent = (data or {}).get('hw') or {}
         hw = {'nhc': sent.get('nhc', False), 'disabled': sent.get('disabled', False)}
         try:
-            http_response = self.session.patch(url=daemon_url, json={'settings': {'hw': hw}}, headers=headers, timeout=5, verify=self.security)
+            http_response = self.session.patch(url=daemon_url, json={'settings': {'hw': hw}}, headers=headers, timeout=TRIXD_TIMEOUT, verify=self.security)
             self.logger.info(f'Response {http_response.content} & HTTP Code {http_response.status_code}')
             if http_response.status_code >= 400:
                 # refused: the page shows the daemon's reason, with the daemon's status
                 raise trixd_client.Declined(self.said(http_response), http_response.status_code)
-            held = self.session.get(url=f'{self.prometheus}/hw-rules-held', headers=headers, timeout=5, verify=self.security)
+            held = self.session.get(url=f'{self.prometheus}/hw-rules-held', headers=headers, timeout=TRIXD_TIMEOUT, verify=self.security)
             if held.status_code >= 400:
                 raise trixd_client.Declined(self.said(held), held.status_code)
             nodes = [entry.get('node') for entry in held.json().get('nodes') or []]

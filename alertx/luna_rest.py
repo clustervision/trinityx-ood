@@ -38,12 +38,14 @@ import jwt
 import urllib3
 from urllib3.util import Retry
 from log import Log
-from constant import INI_FILE, TOKEN_FILE
+from constant import INI_FILE
+import credentials
 
 
 class Rest():
     """
-    All kind of REST Call methods.
+    The Prometheus rules through Luna's export and import plugins, where trixd does not run
+    here; the account is chosen by credentials.py, as the Luna tiles choose it.
     """
 
     def __init__(self):
@@ -53,6 +55,7 @@ class Rest():
         """
         self.logger = Log.get_logger()
         self.get_ini_info()
+        self.hooks = {'response': credentials.resend_on_401(self.token, self.errors)}
         self.security = True if self.security.lower() in ['y', 'yes', 'true']  else False
         urllib3.disable_warnings()
         self.session = Session()
@@ -63,8 +66,8 @@ class Rest():
             allowed_methods={'GET', 'POST'},
         )
         self.session.mount('https://', HTTPAdapter(max_retries=self.retries))
-        # every call goes through this session, so it carries the hook
-        self.session.hooks['response'].append(self.resend_on_401)
+        # the calls through this session carry the hook; those made without it are handed it
+        self.session.hooks['response'].append(self.hooks['response'])
 
 
     def get_ini_info(self):
@@ -73,25 +76,31 @@ class Rest():
         """
         self.username, self.password, self.daemon, self.secret_key, self.security = "", "", "", "", ""
         self.errors = []
-        file_check = os.path.isfile(INI_FILE)
-        read_check = os.access(INI_FILE, os.R_OK)
+        self.source, self.ini_file, self.token_file = credentials.choose(INI_FILE)
+        if self.source == credentials.LOGIN:
+            self.errors.append(credentials.NOT_LOGGED_IN)
+            return self.username, self.password, self.daemon, self.secret_key, self.errors, self.security
+        file_check = os.path.isfile(self.ini_file)
+        read_check = os.access(self.ini_file, os.R_OK)
         if file_check is False:
-            self.errors.append(f'Luna Configuration File Not Found. Default Path is : {INI_FILE}')
+            self.errors.append(f'Luna Configuration File Not Found. Default Path is : {self.ini_file}')
         if read_check is False:
             self.errors.append('Luna Configuration File is not readable.')
-        self.logger.debug(f'INI File => {INI_FILE} READ Check is {read_check}')
+        self.logger.debug(f'INI File => {self.ini_file} READ Check is {read_check}')
         if file_check and read_check:
             parser = RawConfigParser()
-            parser.read(INI_FILE)
+            parser.read(self.ini_file)
             if parser.has_section('API'):
                 self.username = self.get_option(parser, 'API', 'USERNAME')
-                self.password = self.get_option(parser, 'API', 'PASSWORD')
+                if self.source != credentials.PERSON:
+                    # a person's own file holds no password: their token is renewed instead
+                    self.password = self.get_option(parser, 'API', 'PASSWORD')
                 protocol = self.get_option(parser, 'API', 'PROTOCOL')
                 daemon = self.get_option(parser, 'API', 'ENDPOINT')
                 self.daemon = f'{protocol}://{daemon}'
                 self.security = self.get_option(parser, 'API', 'VERIFY_CERTIFICATE')
             else:
-                self.errors.append(f'API section is not found in {INI_FILE}.')
+                self.errors.append(f'API section is not found in {self.ini_file}.')
         return self.username, self.password, self.daemon, self.secret_key, self.errors, self.security
 
 
@@ -103,35 +112,24 @@ class Rest():
         if parser.has_option(section, option):
             response = parser.get(section, option)
         else:
-            self.errors.append(f'{option} is not found in {section} section in {INI_FILE}.')
+            self.errors.append(f'{option} is not found in {section} section in {self.ini_file}.')
         return response
-
-
-    def resend_on_401(self, response, *args, **kwargs):
-        """
-        A requests hook for every call to Luna: Luna refused the token it was sent, so log in
-        once more and resend, as the luna command line does. A call that carries no token,
-        the login itself, is left as it is, and so is the answer to the resent call. When
-        the login fails too, Luna's 401 stands.
-        """
-        sent = response.request
-        if (response.status_code != 401 or 'x-access-tokens' not in sent.headers
-                or getattr(sent, 'resent', False)):
-            return None
-        token = self.token()
-        if not token:
-            return None
-        response.close()
-        again = sent.copy()
-        again.headers['x-access-tokens'] = token
-        again.resent = True
-        return requests.Session().send(again, **kwargs)
 
 
     def token(self):
         """
         This method will fetch a valid token for further use.
         """
+        self.logger.info('Signing in to Luna with %s', credentials.describe(self.source))
+        if self.source != credentials.CONFIG:
+            # a person's own login keeps no password: the token held is renewed instead
+            try:
+                return credentials.renew(self.daemon, self.token_file, self.security)
+            except credentials.Unanswered:
+                raise
+            except credentials.Refused as refusal:
+                self.errors.append(str(refusal))
+                return False
         response = False
         data = {'username': self.username, 'password': self.password}
         daemon_url = f'{self.daemon}/token'
@@ -143,9 +141,7 @@ class Rest():
                 data = call.json()
                 if 'token' in data:
                     response = data['token']
-                    with open(TOKEN_FILE, 'w', encoding='utf-8') as file_data:
-                        file_data.write(response)
-                    os.chmod(TOKEN_FILE, mode=0o600)
+                    credentials.hold(response)
                 elif 'message' in data:
                     self.errors.append(data["message"])
             else:
@@ -165,20 +161,21 @@ class Rest():
         for further use.
         """
         response = False
-        if os.path.isfile(TOKEN_FILE):
-            with open(TOKEN_FILE, 'r', encoding='utf-8') as token:
-                token_data = token.read()
+        token_data = credentials.held(self.source, self.token_file)
+        if token_data:
             try:
                 jwt.decode(token_data, options={'verify_signature': False, 'verify_exp': True, 'require': ['exp']})
                 response = token_data
             except (jwt.exceptions.DecodeError, jwt.exceptions.MissingRequiredClaimError):
                 self.logger.debug('Token Decode Error, Getting New Token.')
                 response = self.token()
-            except jwt.exceptions.ExpiredSignatureError:
-                self.logger.debug('Expired Signature Error, Getting New Token.')
+            except jwt.exceptions.PyJWTError:
+                self.logger.debug('Token Expired Or Not Usable, Getting New Token.')
                 response = self.token()
-        if response is False:
+        else:
             response = self.token()
+        if not response:
+            raise credentials.Refused(credentials.reason(self.errors))
         return response
 
 

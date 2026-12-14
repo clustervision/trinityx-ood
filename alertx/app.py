@@ -37,11 +37,12 @@ import urllib3
 import json
 from flask import Flask, render_template, request, jsonify, stream_with_context, Response
 from flask_cors import CORS
-from constant import LICENSE, APP_STATE
+from constant import LICENSE, APP_STATE, INI_FILE
 from log import Log
 import rest
 import luna_rest
 import trixd_client
+import credentials
 from helper import Helper
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -118,13 +119,13 @@ def proxy_post():
 
 def trixd_here() -> bool:
     """
-    trixd runs here when a trixd ini is readable or its peercred socket answers; else the
-    tile talks to Luna, as it did before trixd.
+    trixd runs here when a trixd ini is readable or its peercred socket file exists; else
+    the tile talks to Luna, as it did before trixd.
     """
     return trixd_client.choose(trixd_client.place()) != trixd_client.LOGIN
 
 
-def Rest():
+def rules_client():
     """
     The rules through trixd where it runs here, else through Luna.
     """
@@ -132,14 +133,37 @@ def Rest():
 
 
 @app.before_request
-def trixd_gate():
+def sign_in_gate():
     """
-    Nobody to sign in to trixd as yet: the password prompt, or for the page's own calls
-    the reason.
+    Nobody to sign in as yet: trixd's password prompt where trixd runs, else Luna's login,
+    as the Luna tiles ask for it; for the page's own calls, the reason.
     """
-    if request.path.startswith('/app/assets/') or not trixd_here():
+    if request.path.startswith('/app/assets/'):
         return None
-    return trixd_client.gate(request, TABLE_CAP, FAILURE)
+    if trixd_here():
+        return trixd_client.gate(request, TABLE_CAP, FAILURE)
+    if request.endpoint == 'luna_login' or credentials.choose(INI_FILE)[0] != credentials.LOGIN:
+        return None
+    return luna_refused(credentials.Refused(credentials.NOT_LOGGED_IN))
+
+
+@app.route('/luna_login', methods=['GET', 'POST'])
+def luna_login():
+    """
+    Log in to Luna as yourself, as luna access login does.
+    """
+    return credentials.login_page(request, TABLE_CAP, INI_FILE)
+
+
+@app.errorhandler(credentials.Refused)
+def luna_refused(refusal):
+    """
+    Luna turned the sign-in down: a page gets Luna's login form or message, the page's own
+    calls the reason under the key they read.
+    """
+    if request.accept_mimetypes.best_match(['application/json', 'text/html']) == 'text/html':
+        return credentials.refused(request, TABLE_CAP, INI_FILE, refusal)
+    return jsonify({FAILURE: str(refusal)}), refusal.status
 
 
 @app.route('/login', methods=['GET', 'POST'])
@@ -174,7 +198,10 @@ def home():
     url = Helper().app_url(request)
     page = render_template("index.html", PROMQL_URL=url['PROMQL_URL'], APP_URL=url['APP_URL'], ALERT_URL=url['ALERT_URL'])
     if not trixd_here():
-        return page
+        luna = luna_rest.Rest()
+        # a refused sign-in shows at once, as the login form or Luna's message
+        luna.get_token()
+        return credentials.show_source(page, luna.source)
     trixd = trixd_client.Trixd()
     # a refused sign-in shows at once, as the password prompt or trixd's message
     trixd.token()
@@ -189,11 +216,11 @@ def get_nodes(node: str = ""):
     /get_nodes/<node>- > Return hardware data for one specific node only.
     """
     if node:
-        status, hw_response = Rest().get_node_hw(nodes = node, config = "hostnames")
+        status, hw_response = rules_client().get_node_hw(nodes = node, config = "hostnames")
         return jsonify(hw_response), 200 if status is True else 400
 
     def node_events():
-        status, luna_response = Rest().get_luna_nodes()
+        status, luna_response = rules_client().get_luna_nodes()
         if status is not True:
             yield sse_event("error", {"status": False, "message": "Failed to fetch Luna nodes", "response": luna_response})
             return
@@ -216,7 +243,7 @@ def get_nodes(node: str = ""):
 
         for hostname_chunk in chunk_list(hostnames, NODE_BATCH_SIZE):
             node_csv = ",".join(hostname_chunk)
-            status, hw_response = Rest().get_node_hw(nodes=node_csv, config="hasconfig")
+            status, hw_response = rules_client().get_node_hw(nodes=node_csv, config="hasconfig")
             processed += len(hostname_chunk)
             if status is True:
                 yield sse_event("batch", {"status": True, "data": hw_response, "nodes": hostname_chunk, "batch_size": len(hostname_chunk), "processed": processed, "total": total, "has_more": processed < total})
@@ -232,6 +259,8 @@ def get_nodes(node: str = ""):
             yield sse_event("error", {"status": False, "message": trixd_client.reason(refusal)})
         except trixd_client.Declined as declined:
             yield sse_event("error", {"status": False, "message": str(declined)})
+        except credentials.Refused as refusal:
+            yield sse_event("error", {"status": False, "message": str(refusal)})
 
     return Response(
         stream_with_context(event_stream()),
@@ -245,7 +274,7 @@ def save_config():
     """
     This method to show the monitor status and queue.
     """
-    status, response = Rest().post_rules(data=request.json)
+    status, response = rules_client().post_rules(data=request.json)
     return jsonify({"response": response}), status
 
 
@@ -254,7 +283,7 @@ def get_rules():
     """
     This method to show the monitor status and queue.
     """
-    check, configuration = Rest().get_rules()
+    check, configuration = rules_client().get_rules()
     if check is True:
         return jsonify(configuration), 200
     else:
@@ -266,7 +295,7 @@ def save_nodes():
     """
     This method save the Node hardware.
     """
-    status, response = Rest().post_nodes(data=request.json)
+    status, response = rules_client().post_nodes(data=request.json)
     return jsonify({"response": response}), status
 
 
@@ -275,7 +304,7 @@ def get_global():
     """
     This method will get the global settings for the Node Hardware.
     """
-    check, setting = Rest().get_global_hw()
+    check, setting = rules_client().get_global_hw()
     if check is True:
         return jsonify(setting), 200
     else:
@@ -287,7 +316,7 @@ def set_global():
     """
     This method will save the global settings for the Node Hardware.
     """
-    status, response = Rest().post_global_hw(data=request.json)
+    status, response = rules_client().post_global_hw(data=request.json)
     return jsonify({"response": response}), status
 
 
