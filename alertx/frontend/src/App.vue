@@ -93,8 +93,17 @@ function deepClean(obj: unknown): unknown {
 
 async function saveRules(content: JSON) {
   const cleanedData = deepClean(content);
+  let target = url + '/save_config';
+  const groups = (cleanedData as { groups?: Array<{ rules?: unknown[] }> }).groups;
+  if (Array.isArray(groups) && !groups.some((group) => group.rules?.length)) {
+    if (!window.confirm('This save removes every generic and service rule. Save it anyway?')) {
+      return {"status": 400, "message": 'Nothing was saved.'};
+    }
+    // the app sends a save without rules on only when it is told the person confirmed it
+    target += '?empty=confirmed';
+  }
   try {
-    const response = await axios.post(url + '/save_config', cleanedData);
+    const response = await axios.post(target, cleanedData);
     return {"status": response.status, "message": response.data.response};
   } catch (error: unknown) {
     if (axios.isAxiosError(error)) {

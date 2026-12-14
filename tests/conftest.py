@@ -19,7 +19,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 # the tiles that talk to Luna only, and carry the same credentials.py
 LUNA_TILES = ['bmcsetup', 'cluster', 'control', 'dns', 'group', 'network', 'node', 'nodeboot',
               'osimage', 'osimagetag', 'otherdev', 'rack', 'secrets', 'switch']
-# the tiles that talk to trixd only, and carry the same trixd_client.py
+# the tiles that talk to trixd, and carry the same trixd_client.py
 TRIXD_TILES = ['alertx', 'slurm', 'users']
 # every copy of the Luna tiles' rest.py, and infiniband's own
 REST_COPIES = [tile for tile in LUNA_TILES if tile != 'nodeboot'] + ['infiniband']
