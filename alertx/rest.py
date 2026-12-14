@@ -40,8 +40,9 @@ import trixd_client
 
 class Rest():
     """
-    Luna's Prometheus rules and node data, through trixd's forward to Luna: this tile talks
-    to trixd only.
+    The Prometheus rules from trixd's prometheus plugin, and Luna's nodes through trixd's
+    forward to Luna: this tile talks to trixd only. The page keeps the shapes Luna's
+    export and import plugins answered, so the rules are translated here.
     """
 
     def __init__(self):
@@ -52,6 +53,7 @@ class Rest():
         self.errors = []
         self.trixd = trixd_client.Trixd()
         self.daemon = f'{self.trixd.base}/luna'
+        self.prometheus = f'{self.trixd.base}/prometheus'
         self.security = self.trixd.verify
         urllib3.disable_warnings()
         self.session = Session()
@@ -62,6 +64,9 @@ class Rest():
             allowed_methods={'GET', 'POST'},
         )
         self.session.mount('https://', HTTPAdapter(max_retries=self.retries))
+        # trixd answers 502 when it refuses a rules call itself; retrying would hold the page
+        self.session.mount(self.prometheus, HTTPAdapter(max_retries=Retry(
+            total=60, backoff_factor=0.1, status_forcelist=[503, 504], allowed_methods={'GET', 'POST'})))
         # a token trixd no longer takes is replaced once and the call resent
         self.session.hooks['response'].append(self.trixd.resend_on_401)
 
@@ -84,15 +89,44 @@ class Rest():
             return answer.text
 
 
+    @staticmethod
+    def as_one_group(document: dict) -> dict:
+        """
+        trixd's rules as the page reads them: one group, each rule labelled with its
+        category; a rule without one takes it from the file its group is written to.
+        """
+        rules = []
+        for group in document.get('groups') or []:
+            category = 'service' if str(group.get('name', '')).startswith('service') else 'generic'
+            for rule in group.get('rules') or []:
+                labels = rule.get('labels') or {}
+                rules.append({**rule, 'labels': {'category': category, **labels}})
+        return {'groups': [{'name': 'trinityx', 'rules': rules}]}
+
+
+    @staticmethod
+    def by_category(data: dict) -> dict:
+        """
+        The page's one group as trixd writes it: groups named service* go to the service
+        rule file, the others to the generic one.
+        """
+        generic, service = [], []
+        for group in (data or {}).get('groups') or []:
+            for rule in group.get('rules') or []:
+                is_service = (rule.get('labels') or {}).get('category') == 'service'
+                (service if is_service else generic).append(rule)
+        groups = [{'name': 'trinityx', 'rules': generic}, {'name': 'service_trinityx', 'rules': service}]
+        return {'groups': [group for group in groups if group['rules']]}
+
+
     def get_rules(self):
         """
-        This method will call the export API to export the Trinity Rules from the Prometheus Server
-        Configuration file via Luna2 Daemon.
+        The generic and service rules, from trixd.
         """
         status = False
         response = {}
         headers = {'x-access-tokens': self.get_token()}
-        daemon_url = f'{self.daemon}/export/prometheus_rules'
+        daemon_url = f'{self.prometheus}/rules'
         self.logger.debug(f'GET URL => {daemon_url}')
         try:
             call = self.session.get(url=daemon_url, stream=True, headers=headers, timeout=5, verify=self.security)
@@ -102,7 +136,7 @@ class Rest():
                 # a message in place of the data: the page shows it, with the daemon's status
                 raise trixd_client.Declined(response_json["message"], max(call.status_code, 400))
             else:
-                response = response_json
+                response = self.as_one_group(response_json)
                 status = True
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
             raise trixd_client.Unanswered(f'trixd did not answer: {error}') from error
@@ -113,36 +147,22 @@ class Rest():
 
     def post_rules(self, data=None):
         """
-        This method will call the import API to import the Trinity Rules from the Prometheus Server
-        Configuration file via Luna2 Daemon.
+        Replace the generic and service rules in trixd, which writes both rule files and
+        reloads Prometheus.
         """
-        status = 400
-        response = ""
         headers = {'x-access-tokens': self.get_token(), 'Content-Type':'application/json'}
-        daemon_url = f'{self.daemon}/import/prometheus_rules'
-        self.logger.info(f'POST URL => {daemon_url}')
-        self.logger.debug(f'POST DATA => {data}')
+        daemon_url = f'{self.prometheus}/rules'
+        self.logger.info(f'PATCH URL => {daemon_url}')
+        self.logger.debug(f'PATCH DATA => {data}')
         try:
-            http_response = self.session.post(url=daemon_url, json=data, stream=True, headers=headers, timeout=5, verify=self.security)
+            http_response = self.session.patch(url=daemon_url, json=self.by_category(data), headers=headers, timeout=5, verify=self.security)
             self.logger.info(f'Response {http_response.content} & HTTP Code {http_response.status_code}')
             if http_response.status_code >= 400:
                 # refused: the page shows the daemon's reason, with the daemon's status
                 raise trixd_client.Declined(self.said(http_response), http_response.status_code)
-            content_type = http_response.headers.get("Content-Type", "")
-            if "application/json" in content_type:
-                response_json = http_response.json()
-                if 'message' in response_json:
-                    response = response_json["message"]
-                else:
-                    response = http_response.content
-            else:
-                response = http_response.text
-                status = 200
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
             raise trixd_client.Unanswered(f'trixd did not answer: {error}') from error
-        except requests.exceptions.JSONDecodeError:
-            self.errors.append(f'JSON Decode Error {daemon_url}')
-        return status, response
+        return 200, 'The rules are saved and Prometheus has reloaded them.'
 
 
     def get_luna_nodes(self):
@@ -174,28 +194,32 @@ class Rest():
 
     def get_node_hw(self, nodes: str = '', config: str = 'hasconfig'):
         """
-        This method will call the export API to export the Trinity Rules from the Prometheus Server
-        Configuration file via Luna2 Daemon.
+        The hardware rules trixd holds for the nodes named, as Luna's export listed them:
+        whether each node has a rule file (hasconfig), or the file itself (hostnames).
         """
         status = False
         response = {}
         headers = {'x-access-tokens': self.get_token()}
-        daemon_url = f'{self.daemon}/export/prometheus_hw_rules'
+        daemon_url = f'{self.prometheus}/hw-rules'
         if nodes:
-            daemon_url = f'{daemon_url}?{config}={nodes}'
+            daemon_url = f'{daemon_url}?nodes={nodes}'
+            if config == 'hasconfig':
+                daemon_url = f'{daemon_url}&detail=no'
         self.logger.debug(f'GET URL => {daemon_url}')
-        # print(f'GET URL => {daemon_url}')
         try:
             call = self.session.get(url=daemon_url, stream=True, headers=headers, timeout=5, verify=self.security)
             self.logger.info(f'Response {call.content} & HTTP Code {call.status_code}')
-            # print(f'Response {call.content} & HTTP Code {call.status_code}')
-            response_json = call.json()
-            # if 'message' in response_json:
-            #     self.errors.append(response_json["message"])
-            # else:
-            #     response = response_json
-            #     status = True
-            response = response_json
+            if call.status_code >= 400:
+                raise trixd_client.Declined(self.said(call), call.status_code)
+            response = []
+            for entry in call.json().get('nodes') or []:
+                node = {'hostname': entry.get('node'), 'status': entry.get('exists') is True}
+                if config != 'hasconfig':
+                    if node['status']:
+                        node['data'] = entry.get('document')
+                    else:
+                        node['message'] = f"No hardware rules are held for {node['hostname']}."
+                response.append(node)
             status = True
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
             raise trixd_client.Unanswered(f'trixd did not answer: {error}') from error
@@ -204,49 +228,53 @@ class Rest():
         return status, response
 
 
-    def post_nodes(self, data=None):
+    def patch_hw_rules(self, nodes: list):
         """
-        This method will call the import API to import the Trinity Rules from the Prometheus Server
-        Configuration file via Luna2 Daemon.
+        Regenerate or relabel several nodes' hardware rules in trixd; the answer per node as
+        Luna's import gave it: hostname, status and, where it failed, message.
         """
-        status = 400
-        response = ""
         headers = {'x-access-tokens': self.get_token(), 'Content-Type':'application/json'}
-        daemon_url = f'{self.daemon}/import/prometheus_hw_rules'
-        self.logger.info(f'POST URL => {daemon_url}')
-        self.logger.debug(f'POST DATA => {data}')
+        daemon_url = f'{self.prometheus}/hw-rules'
+        self.logger.info(f'PATCH URL => {daemon_url}')
+        self.logger.debug(f'PATCH DATA => {nodes}')
         try:
-            http_response = self.session.post(url=daemon_url, json=data, stream=True, headers=headers, timeout=5, verify=self.security)
+            http_response = self.session.patch(url=daemon_url, json={'nodes': nodes}, headers=headers, timeout=5, verify=self.security)
             self.logger.info(f'Response {http_response.content} & HTTP Code {http_response.status_code}')
             if http_response.status_code >= 400:
                 # refused: the page shows the daemon's reason, with the daemon's status
                 raise trixd_client.Declined(self.said(http_response), http_response.status_code)
-            content_type = http_response.headers.get("Content-Type", "")
-            if "application/json" in content_type:
-                response_json = http_response.json()
-                if 'message' in response_json:
-                    response = response_json["message"]
-                else:
-                    response = response_json
-                    status = 200
-            else:
-                response = http_response.text
+            answers = http_response.json().get('nodes') or []
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
             raise trixd_client.Unanswered(f'trixd did not answer: {error}') from error
         except requests.exceptions.JSONDecodeError:
-            self.errors.append(f'JSON Decode Error {daemon_url}')
-        return status, response
+            answers = []
+        response = []
+        for answer in answers:
+            result = {'hostname': answer.get('node'), 'status': answer.get('ok') is True}
+            if not result['status']:
+                result['message'] = answer.get('message', '')
+            response.append(result)
+        return response
+
+
+    def post_nodes(self, data=None):
+        """
+        Regenerate (force) or switch the alerts (nhc, disabled) of the nodes the page sends.
+        """
+        nodes = [{'node': entry.get('hostname'), **{key: value for key, value in entry.items() if key != 'hostname'}}
+                 for entry in data or []]
+        return 200, self.patch_hw_rules(nodes)
 
 
     def get_global_hw(self):
         """
-        This method will call the export API to export the Trinity Rules from the Prometheus Server
-        Configuration file via Luna2 Daemon.
+        The settings new hardware rules start from, from trixd; a value not set is false, as
+        Luna's export answered it.
         """
         status = False
         response = {}
         headers = {'x-access-tokens': self.get_token()}
-        daemon_url = f'{self.daemon}/export/prometheus_rules_settings'
+        daemon_url = f'{self.prometheus}/settings'
         self.logger.debug(f'GET URL => {daemon_url}')
         try:
             call = self.session.get(url=daemon_url, stream=True, headers=headers, timeout=5, verify=self.security)
@@ -256,7 +284,8 @@ class Rest():
                 # a message in place of the data: the page shows it, with the daemon's status
                 raise trixd_client.Declined(response_json["message"], max(call.status_code, 400))
             else:
-                response = response_json
+                held = (response_json.get('settings') or {}).get('hw') or {}
+                response = {'hw': {'nhc': held.get('nhc', False), 'disabled': held.get('disabled', False)}}
                 status = True
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
             raise trixd_client.Unanswered(f'trixd did not answer: {error}') from error
@@ -267,34 +296,27 @@ class Rest():
 
     def post_global_hw(self, data=None):
         """
-        This method will call the import API to import the Trinity Rules from the Prometheus Server
-        Configuration file via Luna2 Daemon.
+        Replace the settings in trixd, then relabel every hardware rule file trixd holds
+        with them, as Luna's import did; a value not sent is false, as Luna stored it.
         """
-        status = 400
-        response = ""
         headers = {'x-access-tokens': self.get_token(), 'Content-Type':'application/json'}
-        daemon_url = f'{self.daemon}/import/prometheus_rules_settings'
-        self.logger.info(f'POST URL => {daemon_url}')
-        self.logger.debug(f'POST DATA => {data}')
+        daemon_url = f'{self.prometheus}/settings'
+        self.logger.info(f'PATCH URL => {daemon_url}')
+        self.logger.debug(f'PATCH DATA => {data}')
+        sent = (data or {}).get('hw') or {}
+        hw = {'nhc': sent.get('nhc', False), 'disabled': sent.get('disabled', False)}
         try:
-            http_response = self.session.post(url=daemon_url, json=data, stream=True, headers=headers, timeout=5, verify=self.security)
+            http_response = self.session.patch(url=daemon_url, json={'settings': {'hw': hw}}, headers=headers, timeout=5, verify=self.security)
             self.logger.info(f'Response {http_response.content} & HTTP Code {http_response.status_code}')
             if http_response.status_code >= 400:
                 # refused: the page shows the daemon's reason, with the daemon's status
                 raise trixd_client.Declined(self.said(http_response), http_response.status_code)
-            content_type = http_response.headers.get("Content-Type", "")
-            if "application/json" in content_type:
-                response_json = http_response.json()
-                if 'message' in response_json:
-                    response = response_json["message"]
-                else:
-                    response = response_json
-                    status = 200
-            else:
-                response = http_response.text
+            held = self.session.get(url=f'{self.prometheus}/hw-rules-held', headers=headers, timeout=5, verify=self.security)
+            if held.status_code >= 400:
+                raise trixd_client.Declined(self.said(held), held.status_code)
+            nodes = [entry.get('node') for entry in held.json().get('nodes') or []]
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
             raise trixd_client.Unanswered(f'trixd did not answer: {error}') from error
-        except requests.exceptions.JSONDecodeError:
-            self.errors.append(f'JSON Decode Error {daemon_url}')
-        return status, response
-
+        if not nodes:
+            return 200, []
+        return 200, self.patch_hw_rules([{'node': node, **hw} for node in nodes])

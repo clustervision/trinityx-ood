@@ -39,7 +39,8 @@ from flask import Flask, render_template, request, jsonify, stream_with_context,
 from flask_cors import CORS
 from constant import LICENSE, APP_STATE
 from log import Log
-from rest import Rest
+import rest
+import luna_rest
 import trixd_client
 from helper import Helper
 
@@ -115,13 +116,28 @@ def proxy_post():
         return jsonify({'error': str(e)}), 500
 
 
+def trixd_here() -> bool:
+    """
+    trixd runs here when a trixd ini is readable or its peercred socket answers; else the
+    tile talks to Luna, as it did before trixd.
+    """
+    return trixd_client.choose(trixd_client.place()) != trixd_client.LOGIN
+
+
+def Rest():
+    """
+    The rules through trixd where it runs here, else through Luna.
+    """
+    return rest.Rest() if trixd_here() else luna_rest.Rest()
+
+
 @app.before_request
 def trixd_gate():
     """
     Nobody to sign in to trixd as yet: the password prompt, or for the page's own calls
     the reason.
     """
-    if request.path.startswith('/app/assets/'):
+    if request.path.startswith('/app/assets/') or not trixd_here():
         return None
     return trixd_client.gate(request, TABLE_CAP, FAILURE)
 
@@ -155,11 +171,14 @@ def home():
     """
     This is the main method of application. It will Show Monitor Options.
     """
+    url = Helper().app_url(request)
+    page = render_template("index.html", PROMQL_URL=url['PROMQL_URL'], APP_URL=url['APP_URL'], ALERT_URL=url['ALERT_URL'])
+    if not trixd_here():
+        return page
     trixd = trixd_client.Trixd()
     # a refused sign-in shows at once, as the password prompt or trixd's message
     trixd.token()
-    url = Helper().app_url(request)
-    return trixd_client.show_source(render_template("index.html", PROMQL_URL=url['PROMQL_URL'], APP_URL=url['APP_URL'], ALERT_URL=url['ALERT_URL']), trixd.source)
+    return trixd_client.show_source(page, trixd.source)
 
 
 @app.route('/get_nodes/', methods=['GET'])
