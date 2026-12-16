@@ -70,7 +70,7 @@ else:
     HOME_ERROR = f"The home directory '{home_dir}' does not exist or lacks read/write permissions."
 
 TABLE_CAP = 'Slurm'
-LICENSE = '/trinity/local/ondemand/3.0/LICENSE.txt'
+LICENSE = '/trinity/local/ondemand/3.1/LICENSE.txt'
 CONFIGS = get_configs()
 SLURM_FILES = get_slurm_files()
 SLURM_BACKUP_FILES = get_slurm_backup_files()

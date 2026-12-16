@@ -31,7 +31,7 @@ __status__      = "Development"
 
 # Luna, where trixd does not run here: the OnDemand account, and a person's own Luna login
 # and token, where the luna command line keeps them; the Luna tiles read the same files.
-INI_FILE = '/trinity/local/ondemand/3.0/config/luna.ini'
+INI_FILE = '/trinity/local/ondemand/3.1/config/luna.ini'
 PERSON_INI_FILE = '~/.luna/luna.ini'
 PERSON_TOKEN_FILE = '~/.luna/token'
 LUNA_TIMEOUT = 10
@@ -39,13 +39,13 @@ CLI_INI_FILE = '/trinity/local/luna/cli/config/luna.ini'
 LUNA_DEFAULT_ENDPOINT = 'localhost:7050'
 LUNA_DEFAULT_PROTOCOL = 'https'
 
-LICENSE = '/trinity/local/ondemand/3.0/LICENSE.txt'
+LICENSE = '/trinity/local/ondemand/3.1/LICENSE.txt'
 
 # trixd: the person's own login and the OnDemand account. Where trixd answers is read from
 # these files; with neither readable, the defaults below name trixd on this controller.
 TRIXD_PERSON_INI = '~/.trixd/trixd.ini'
 TRIXD_PERSON_TOKEN = '~/.trixd/token'
-TRIXD_CONFIG_INI = '/trinity/local/ondemand/3.0/config/trixd.ini'
+TRIXD_CONFIG_INI = '/trinity/local/ondemand/3.1/config/trixd.ini'
 TRIXD_DEFAULT_SOCKET = '/run/trixd/peercred.sock'
 TRIXD_DEFAULT_ENDPOINT = 'localhost:7071'
 TRIXD_DEFAULT_PROTOCOL = 'http'

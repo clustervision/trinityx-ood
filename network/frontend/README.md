@@ -23,7 +23,7 @@ npm run build
 **Only** copy the built bundle into the **network** app assets (not `node`):
 
 ```bash
-scp dist/index.js dist/index.css root@<controller>:/trinity/local/ondemand/3.0/network/app/assets/
+scp dist/index.js dist/index.css root@<controller>:/trinity/local/ondemand/3.1/network/app/assets/
 ```
 
 Do **not** overwrite `app/index.html` with `dist/index.html`. Flask serves `app/index.html` (Jinja + `APP_URL`); the Vite `dist/index.html` is for local preview only.
@@ -31,20 +31,20 @@ Do **not** overwrite `app/index.html` with `dist/index.html`. Flask serves `app/
 Backend (Python) to the app root:
 
 ```bash
-scp -r trinityx-ood/network/* root@<controller>:/trinity/local/ondemand/3.0/network/
+scp -r trinityx-ood/network/* root@<controller>:/trinity/local/ondemand/3.1/network/
 ```
 
 On the controller, install Python deps (includes `flask-cors`, required by `app.py`):
 
 ```bash
-cd /trinity/local/ondemand/3.0/network
+cd /trinity/local/ondemand/3.1/network
 pip3 install -r requirements.txt
 ```
 
 If the app still returns 500, verify import:
 
 ```bash
-cd /trinity/local/ondemand/3.0/network
+cd /trinity/local/ondemand/3.1/network
 /usr/bin/python3.10 -c "from app import app; print('ok')"
 ```
 
@@ -68,7 +68,7 @@ which python3   # → /trinity/local/python/bin/python3
 Install deps into the **same** venv:
 
 ```bash
-cd /trinity/local/ondemand/3.0/network
+cd /trinity/local/ondemand/3.1/network
 /trinity/local/python/bin/pip3 install -r requirements.txt
 /trinity/local/python/bin/python3 -c "from app import app; print('ok')"
 touch tmp/restart.txt

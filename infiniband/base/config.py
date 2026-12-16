@@ -34,7 +34,7 @@ from base.ini import Ini
 from base.token import Token
 
 
-LUNA_CONFIG_PATH = "/trinity/local/ondemand/3.0/config/luna.ini"
+LUNA_CONFIG_PATH = "/trinity/local/ondemand/3.1/config/luna.ini"
 INFINIBAND_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "settings", "app.toml")
 
 def get_app_configs():

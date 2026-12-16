@@ -22,9 +22,9 @@ npm run build
 
 Copy `dist/index.js`, `dist/index.css`, fonts, and `public/icons` into:
 
-`/trinity/local/ondemand/3.0/dns/app/assets/`
+`/trinity/local/ondemand/3.1/dns/app/assets/`
 
-Then `touch /trinity/local/ondemand/3.0/dns/tmp/restart.txt` on the controller.
+Then `touch /trinity/local/ondemand/3.1/dns/tmp/restart.txt` on the controller.
 
 ## UI
 
