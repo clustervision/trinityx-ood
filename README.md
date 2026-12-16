@@ -71,7 +71,9 @@ The users app manages the cluster directory, trixd's roles and Luna's usergroups
 CI builds one pip package that holds every app's backend together with its built frontend:
 1. `frontend-build` reads `frontends.txt`. For each app listed there it runs `npm ci` and `npm run build` in `<app>/frontend/`, and copies the build into `<app>/app/assets/`.
 2. `build-job` makes the pip package from the backend and the built assets. The `frontend/` folders are not part of it.
-3. On `development` and `main`, `publish-job` uploads the package, and `frontend-publish` uploads each build as `<package>-1.0.latest.tar.gz`, the file older TrinityX installs download themselves.
+3. On `development` and `main`, `publish-job` uploads the package as `trinityx-ood-3.1.<build time>.tar.gz` and points `trinityx-ood-3.1.latest.tar.gz` at it.
+
+Version 3.1 needs trixd, so only TrinityX 16.2 and later install it. TrinityX 16 and 16.1 have no trixd and keep installing `trinityx-ood-3.0.latest.tar.gz`, the last 3.0 build, which stays in the same folders. The per-app `<package>-1.0.latest.tar.gz` files that TrinityX 16 downloads are no longer published (`frontend-publish` is switched off), so they stay at their last build too.
 
 `<app>/app/assets/` holds the committed build of each frontend. CI rebuilds it from `<app>/frontend/` on every pipeline, so the package always carries a fresh build. To keep the committed copy current, run `npm run build` in `<app>/frontend/` after a frontend change and copy `dist/` into `<app>/app/assets/`. A new frontend must be added to `frontends.txt`, or the pipeline fails.
 
