@@ -32,8 +32,28 @@ __status__      = "Development"
 import json
 import subprocess
 from packaging import version
-from constant import SLURM_VERSION, SLURM_INFO, SLURM_DRAIN, SLURM_RESUME
+from constant import SLURM_VERSION, SLURM_INFO, SLURM_DRAIN, SLURM_RESUME, DRAIN_REASON
 from log import Log
+
+
+def slurm_states(nodes: list) -> list:
+    """
+    Each node as the page colours it: down, idle, or drain with its reason. Slurm's state
+    flags come from scontrol here or from trixd, which reads them the same way.
+    """
+    response = []
+    for node in nodes:
+        states = [s.lower() for s in node["state"]]
+        if any(x in states for x in ["down", "unknown", "not_responding"]):
+            response.append({"name": node["name"], "state": "down"})
+        elif any(x in states for x in ["drain"]):
+            if DRAIN_REASON in node["reason"]:
+                response.append({"name": node["name"], "state": "drain", "reason": DRAIN_REASON})
+            else:
+                response.append({"name": node["name"], "state": "drain", "reason": node["reason"]})
+        elif any(x in states for x in ["idle", "busy", "mixed", "allocated"]):
+            response.append({"name": node["name"], "state": "idle"})
+    return response
 
 
 class Helper():
@@ -89,19 +109,7 @@ class Helper():
         if slurm_nodes["status"] is True:
             nodes = slurm_nodes["response"]["nodes"]
             if len(nodes) > 0:
-                response = []
-                for node in nodes:
-                    states = [s.lower() for s in node["state"]]
-                    if any(x in states for x in ["down", "unknown", "not_responding"]):
-                        response.append({"name": node["name"], "state": "down"})
-                    elif any(x in states for x in ["drain"]):
-                        if "IB Analyzer drained node" in node["reason"]:
-                            response.append({"name": node["name"], "state": "drain", "reason": "IB Analyzer drained node"})
-                        else:
-                            response.append({"name": node["name"], "state": "drain", "reason": node["reason"]})
-                    elif any(x in states for x in ["idle", "busy", "mixed", "allocated"]):
-                        response.append({"name": node["name"], "state": "idle"})
-                self.response = {"status": True, "response": response}
+                self.response = {"status": True, "response": slurm_states(nodes)}
             else:
                 self.response["response"] = "No Nodes available at this time."
         else:

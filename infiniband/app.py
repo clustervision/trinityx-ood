@@ -1,18 +1,21 @@
 import re
 import os
 import glob
+import socket
 import subprocess
+from urllib.parse import urlsplit
 import requests
 import hostlist
 from json import loads, dumps, JSONDecodeError
 from textwrap import wrap
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, g
 from markupsafe import escape
 
 from base.config import get_configs
 from rest import Rest
-from helper import Helper
-from constant import INI_FILE, HOME_ERROR, LICENSE
+from helper import Helper, slurm_states
+import trixd_client
+from constant import INI_FILE, HOME_ERROR, LICENSE, DRAIN_REASON, TRIXD_REACH_TIMEOUT
 STATE_PATH = os.path.join(os.path.dirname(__file__), "state.json")
 CONFIGS = get_configs()
 
@@ -23,6 +26,11 @@ LOGGER = Log.init_log('INFO')
 app = Flask(
     __name__, template_folder="templates", static_folder="static", static_url_path="/"
 )
+TITLE = CONFIGS['APP']['APP_NAME']
+# The key this app's page reads the reason of a failed call from.
+FAILURE = 'message'
+# The device types of trixd's fabric plugin, as the page draws them.
+TYPES = {'switch': 'S', 'hca': 'H'}
 
 @app.before_request
 def validate_home_directory():
@@ -40,6 +48,113 @@ def validate_home_directory():
     if read_check is False:
         raise Exception(f'Luna Configuration File: <strong>{INI_FILE}</strong> is not readable.')
     return None
+
+
+def trixd_answers() -> bool:
+    """
+    Something accepts a connection at trixd's address. Who is signed in plays no part.
+    """
+    where = trixd_client.place()
+    try:
+        address = urlsplit(f"{where['protocol']}://{where['endpoint']}")
+        port = address.port or (443 if where['protocol'] == 'https' else 80)
+        socket.create_connection((address.hostname, port), timeout=TRIXD_REACH_TIMEOUT).close()
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def trixd_here() -> bool:
+    """
+    trixd is the path whenever it can be reached; only without it does the app scan, read
+    Prometheus, drain and power by itself, as it did before trixd. Asked once per request,
+    so one request never uses both.
+    """
+    if 'trixd_here' not in g:
+        g.trixd_here = trixd_answers()
+        if not g.trixd_here:
+            LOGGER.warning(f"trixd cannot be reached, so the app works without it. "
+                           f"Tried: {trixd_client.tried(trixd_client.place())}")
+    return g.trixd_here
+
+
+@app.before_request
+def sign_in_gate():
+    """
+    Nobody to sign in to trixd as yet: trixd's password prompt, or for the page's own calls
+    the reason. Without trixd nothing is asked, as before trixd. Drain, resume and power
+    answer it themselves, in the shape the page shows.
+    """
+    if request.endpoint in ('static', 'perform', 'slurm_action') or not trixd_here():
+        return None
+    return trixd_client.gate(request, TITLE, FAILURE)
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def trixd_login():
+    """
+    Log in to trixd as yourself.
+    """
+    return trixd_client.login_page(request, TITLE)
+
+
+@app.errorhandler(trixd_client.Refused)
+def trixd_refused(refusal):
+    """
+    trixd turned the sign-in down: the person sees why, never an HTTP 500. Drain, resume
+    and power are shown by the page only as an answer in their own shape.
+    """
+    if request.endpoint in ('slurm_action', 'perform'):
+        # the page renders these as HTML
+        said = str(escape(trixd_client.reason(refusal)))
+        if request.endpoint == 'slurm_action':
+            return jsonify({"status": False, "data": said})
+        return jsonify({"status": "danger", "message": said})
+    return trixd_client.refused(request, TITLE, refusal, FAILURE)
+
+
+@app.errorhandler(trixd_client.Declined)
+def trixd_declined(declined):
+    """
+    trixd, or Luna behind it, answered a call with an error: the page shows its reason.
+    """
+    return jsonify({FAILURE: str(declined)}), declined.status
+
+
+def trixd_call(method: str, path: str, limit: int, body=None) -> requests.Response:
+    """
+    One call to trixd, path under /api/v1, with the app's own time limit: a reader waits
+    for the first fabric scan after trixd starts, and a drain for scontrol and Luna, which
+    both outlast the client's.
+    """
+    trixd = trixd_client.Trixd()
+    try:
+        return trixd.session.request(method, f'{trixd.base}/{path}', json=body,
+                                     headers={'x-access-tokens': trixd.token()},
+                                     timeout=limit, verify=trixd.verify)
+    except requests.exceptions.RequestException as error:
+        raise trixd_client.Unanswered(f'trixd did not answer: {error}') from error
+
+
+def trixd_said(answer: requests.Response) -> str:
+    """
+    trixd's own words for an error, whatever content type it sends them with.
+    """
+    try:
+        return answer.json()['message']
+    except (ValueError, KeyError, TypeError):
+        return answer.text
+
+
+def trixd_read(path: str, limit: int):
+    """
+    What trixd answers a read with; its refusal is raised with its words and status.
+    """
+    answer = trixd_call('GET', path, limit)
+    if answer.status_code >= 400:
+        raise trixd_client.Declined(trixd_said(answer), answer.status_code)
+    return answer.json()
+
 
 def _parse_severity(metric_name):
     if metric_name.startswith("delta_1h"):
@@ -238,6 +353,45 @@ def fabric_unavailable():
         }
     return None
 
+def trixd_graph():
+    """
+    The graph as _parse_graph draws it, from trixd's fabric plugin; None where this trixd
+    has no fabric plugin, so the app scans by itself.
+    """
+    answer = trixd_call('GET', 'fabric/topology', CONFIGS['APP']['TRIXD_FABRIC_TIMEOUT'])
+    if answer.status_code == 404:
+        LOGGER.warning("trixd answers fabric/topology with 404, so it has no fabric plugin; "
+                       "the app scans the fabric by itself")
+        return None
+    if answer.status_code >= 400:
+        raise trixd_client.Declined(trixd_said(answer), answer.status_code)
+    topology = answer.json()
+    ports = trixd_read('fabric/ports', CONFIGS['APP']['TRIXD_FABRIC_TIMEOUT'])
+    devices = {}
+    for device in topology['devices']:
+        # where trixd named the node, the page's first word is the name Luna and Slurm know
+        rest = device['description'].split(' ', 1)[1:]
+        name = ' '.join([device['node']] + rest) if device['node'] else device['description']
+        devices[device['guid']] = {'uid': device['guid'], 'name': name,
+                                   'n_ports': str(device['ports']), 'type': TYPES[device['type']]}
+    counters = {(port['guid'], port['port']): port['counters'] for port in ports['ports']}
+    links = []
+    for link in topology['links']:
+        source, target = link['a'], link['b']
+        errors = [(counter['severity'], f"{devices[target['guid']]['name']} {end['guid']}",
+                   counter['metric'], str(counter['value']))
+                  for end in (source, target) for counter in counters.get((end['guid'], end['port']), [])]
+        links.append({'source_uid': source['guid'], 'source_port_id': str(source['port']),
+                      'target_uid': target['guid'], 'target_port_id': str(target['port']),
+                      'type': devices[source['guid']]['type'] + devices[target['guid']]['type'],
+                      'errors': errors})
+    graph = {'nodes': list(devices.values()), 'links': links}
+    said = topology['why'] + ([ports['degraded']] if ports['degraded'] else [])
+    if said:
+        # the page renders a notice as HTML; trixd's sentences are plain text
+        graph['notice'] = {'level': 'warning' if devices else 'info', 'message': str(escape(' '.join(said)))}
+    return graph
+
 def get_graph_data():
     timeout = CONFIGS['APP']['IBNETDISCOVER_TIMEOUT']
     try:
@@ -277,7 +431,13 @@ def index_route():
     Route to get the index page.
     """
 
-    return render_template("index.html", content="")
+    page = render_template("index.html", content="")
+    if not trixd_here():
+        return page
+    trixd = trixd_client.Trixd()
+    # a refused sign-in shows at once, as the password prompt or trixd's message
+    trixd.token()
+    return trixd_client.show_source(page, trixd.source)
 
 @app.route("/graph", methods=["GET"])
 def graph_route():
@@ -285,14 +445,16 @@ def graph_route():
     Route to get the graph.
     """
 
-    notice = fabric_unavailable()
-    if notice:
-        LOGGER.info(f"Fabric not scanned: {notice['message']}")
-        return jsonify({"nodes": [], "links": [], "state": get_graph_state(), "notice": notice})
+    graph = trixd_graph() if trixd_here() else None
+    if graph is None:
+        notice = fabric_unavailable()
+        if notice:
+            LOGGER.info(f"Fabric not scanned: {notice['message']}")
+            return jsonify({"nodes": [], "links": [], "state": get_graph_state(), "notice": notice})
 
-    graph_data = get_graph_data()
-    prometheus_data = get_prometheus_data()
-    graph = _parse_graph(graph_data, prometheus_data)
+        graph_data = get_graph_data()
+        prometheus_data = get_prometheus_data()
+        graph = _parse_graph(graph_data, prometheus_data)
     graph['state'] = get_graph_state()
     
     return jsonify(graph)
@@ -318,7 +480,8 @@ def perform(system=None, action=None, nodename=None):
     message = ''
     if system and action and nodename:
         uri = f'control/action/{system}/{nodename}/_{action}'
-        result = Rest().get_raw(uri)
+        result = (trixd_call('GET', f'luna/{uri}', CONFIGS['APP']['TRIXD_ACTION_TIMEOUT']) if trixd_here()
+                  else Rest().get_raw(uri))
         if result.content:
             content = result.json()
             if 'control' in content.keys():
@@ -345,13 +508,41 @@ def perform(system=None, action=None, nodename=None):
     return response
 
 
+def slurm_node_states() -> dict:
+    """
+    Each node's Slurm state as the page reads it: from trixd, else from scontrol here.
+    """
+    if not trixd_here():
+        return Helper().slurm_info()
+    answer = trixd_call('GET', 'slurm/nodes/state', CONFIGS['APP']['TRIXD_ACTION_TIMEOUT'])
+    if answer.status_code >= 400:
+        return {"status": False, "response": trixd_said(answer)}
+    return {"status": True, "response": slurm_states(answer.json())}
+
+
+def slurm_change(action: str, names: list, node_list: str) -> dict:
+    """
+    Drain or resume nodes through trixd, which checks the person's role and keeps the
+    audit; else with sudo scontrol here. Answers as Helper does.
+    """
+    if not trixd_here():
+        helper = Helper()
+        change = helper.slurm_drain if action == "drain" else helper.slurm_resume
+        return change(node_list=node_list)
+    body = {"names": names, "reason": DRAIN_REASON} if action == "drain" else {"names": names}
+    answer = trixd_call('POST', f'slurm/nodes/actions/{action}', CONFIGS['APP']['TRIXD_ACTION_TIMEOUT'], body)
+    if answer.status_code >= 400:
+        return {"status": False, "response": trixd_said(answer)}
+    return {"status": True, "response": answer.json()}
+
+
 # AJAX route to get Slurm Info
 @app.route("/slurm_info", methods=["GET"])
 def slurm_info():
     """
     Route to get the Slurm Node Information.
     """
-    slurm_nodes = Helper().slurm_info()
+    slurm_nodes = slurm_node_states()
     return jsonify(slurm_nodes)
 
 
@@ -363,7 +554,7 @@ def slurm_action(action: str):
     """
     message = {"status": False, "data": "No action performed."}
     data = request.json or []
-    slurm_nodes = Helper().slurm_info()
+    slurm_nodes = slurm_node_states()
     if len(data) == 1:
         slurm_node = {}
         data_node = data[0]
@@ -383,7 +574,7 @@ def slurm_action(action: str):
                         message = {"status": False, "data": f"Node {data_node} is already in DRAIN state for reason: {slurm_node['reason']}."}
                 elif action == "resume":
                     if slurm_node["reason"] == "IB Analyzer drained node":
-                        slurm_resume = Helper().slurm_resume(node_list=data_node)
+                        slurm_resume = slurm_change("resume", [data_node], data_node)
                         if slurm_resume["status"] is True:
                             message = {"status": True, "data": f"Node {data_node} has been RESUMED successfully."}
                         else:
@@ -394,7 +585,7 @@ def slurm_action(action: str):
                 message = {"status": False, "data": f"Node {data_node} is in DOWN state. Cannot perform any action."}
             elif slurm_node["state"] == "idle":
                 if action == "drain":
-                    slurm_drain = Helper().slurm_drain(node_list=data_node)
+                    slurm_drain = slurm_change("drain", [data_node], data_node)
                     if slurm_drain["status"] is True:
                         message = {"status": True, "data": f"Node {data_node} has been DRAINED successfully."}
                     else:
@@ -420,13 +611,13 @@ def slurm_action(action: str):
                 message = {"status": False, "data": bad_hostlist_exception}
                 return message
             if action == "drain":
-                slurm_drain = Helper().slurm_drain(node_list=node_list)
+                slurm_drain = slurm_change("drain", data, node_list)
                 if slurm_drain["status"] is True:
                     message = {"status": True, "data": f"Node {node_list} has been DRAINED successfully."}
                 else:
                     message = {"status": False, "data": f"Failed to DRAIN Node {node_list}. Reason: {slurm_drain['response']}"}
             elif action == "resume":
-                slurm_resume = Helper().slurm_resume(node_list=node_list)
+                slurm_resume = slurm_change("resume", data, node_list)
                 if slurm_resume["status"] is True:
                     message = {"status": True, "data": f"Node {node_list} has been RESUMED successfully."}
                 else:

@@ -4,7 +4,9 @@ conftest.py — pytest fixtures for the TrinityX OOD Infiniband app.
 Package strategy
 ----------------
 base.config   — stubbed (avoids the /trinity/local/… luna.ini and a live token)
-rest, helper  — stubbed (avoid live Luna daemon and Slurm calls)
+rest, helper  — stubbed (avoid live Luna daemon and Slurm calls); helper's
+                slurm_states is the real one, as it calls nothing
+trixd         — out of reach for the client fixture unless a test says otherwise
 hostlist      — stubbed when not installed
 
 The settings the stub hands back are read from the app's own app.toml where
@@ -66,9 +68,8 @@ _rest = types.ModuleType('rest')
 _rest.Rest = type('Rest', (), {})
 sys.modules['rest'] = _rest
 
-_helper = types.ModuleType('helper')
+import helper as _helper  # noqa: E402 — needs the log stub above
 _helper.Helper = type('Helper', (), {'slurm_info': lambda self: {'status': False, 'response': ''}})
-sys.modules['helper'] = _helper
 
 # ── hostlist — stubbed only when the real one is absent ──────────────────
 try:
@@ -95,6 +96,8 @@ def client(app_module, tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, 'INI_FILE', str(ini_file))
     monkeypatch.setattr(app_module, 'HOME_ERROR', None)
     monkeypatch.setattr(app_module, 'STATE_PATH', str(tmp_path / 'state.json'))
+    # raising=False: a build without trixd fails these tests on their assertions instead
+    monkeypatch.setattr(app_module, 'trixd_answers', lambda: False, raising=False)
     return app_module.app.test_client()
 
 
