@@ -101,24 +101,6 @@ def proxy():
         return jsonify({'error': str(exc)}), 500
 
 
-@app.route('/proxy_post', methods=['POST'])
-def proxy_post():
-    """
-    This is AlertX application proxy pass, which can pass alert manager, Prometheus or any other
-    CORS related URL, and give back the clean response.
-    """
-    target_url = request.args.get('url')
-    payload = request.get_json()
-    if not target_url:
-        return jsonify({'error': 'URL parameter is required'}), 400
-    try:
-        response = requests.post(target_url, json=payload, verify=False, timeout=5)
-        response.raise_for_status()
-        return jsonify(response.json()), response.status_code
-    except requests.exceptions.RequestException as e:
-        return jsonify({'error': str(e)}), 500
-
-
 def trixd_answers() -> bool:
     """
     Something accepts a connection at trixd's address. Who is signed in plays no part.
@@ -216,7 +198,7 @@ def home():
     This is the main method of application. It will Show Monitor Options.
     """
     url = Helper().app_url(request)
-    page = render_template("index.html", PROMQL_URL=url['PROMQL_URL'], APP_URL=url['APP_URL'], ALERT_URL=url['ALERT_URL'])
+    page = render_template("index.html", PROMQL_URL=url['PROMQL_URL'], APP_URL=url['APP_URL'])
     if not trixd_here():
         luna = luna_rest.Rest()
         # a refused sign-in shows at once, as the login form or Luna's message
@@ -375,6 +357,68 @@ def relabel_events(client, labels: dict, nodes: list):
         processed += len(batch)
         yield sse_event("batch", {"status": True, "data": answers, "batch": number, "batches": batches, "processed": processed, "total": total})
     yield sse_event("done", {"status": True, "processed": processed, "total": total})
+
+
+NEEDS_TRIXD = ('Alerts, silences and the Alertmanager status need trixd, which does not answer on this '
+               'controller. The alert rules are not affected.')
+# what a silence may carry from the page: who made it is the token's, never the page's
+SILENCE_KEYS = ('matchers', 'comment', 'duration', 'ends_at')
+
+
+def alertmanager(method: str, path: str, body: dict = None, query: dict = None):
+    """
+    The page's call to trixd's alertmanager plugin. Without trixd there is no other way to
+    Alertmanager: the page is told so, and neither Luna nor Alertmanager is called.
+    """
+    if not trixd_here():
+        return jsonify({FAILURE: NEEDS_TRIXD}), 503
+    return jsonify(rest.Rest().alertmanager_call(method, path, body, query)), 200
+
+
+@app.route('/get_alerts', methods=['GET'])
+def get_alerts():
+    """
+    What is firing, the silenced and inhibited alerts among it marked as such.
+    """
+    return alertmanager('get', 'alerts')
+
+
+@app.route('/get_silences', methods=['GET'])
+def get_silences():
+    """
+    The silences Alertmanager holds, newest first.
+    """
+    return alertmanager('get', 'silences')
+
+
+@app.route('/get_alertmanager', methods=['GET'])
+def get_alertmanager():
+    """
+    Alertmanager's version and whether the pair's two have found each other.
+    """
+    return alertmanager('get', 'status')
+
+
+@app.route('/save_silence', methods=['POST'])
+def save_silence():
+    """
+    Silence what the matchers select, recorded against the person signed in.
+    """
+    sent = request.get_json(silent=True)
+    if not isinstance(sent, dict):
+        return jsonify({FAILURE: 'Nothing was silenced: the silence sent is not a document.'}), 400
+    return alertmanager('post', 'actions/silence', {key: sent[key] for key in SILENCE_KEYS if key in sent})
+
+
+@app.route('/expire_silence', methods=['POST'])
+def expire_silence():
+    """
+    End a silence now.
+    """
+    sent = request.get_json(silent=True)
+    if not isinstance(sent, dict):
+        return jsonify({FAILURE: 'No silence was ended: the request names no silence.'}), 400
+    return alertmanager('post', 'actions/expire', {'silence_id': sent.get('silence_id')})
 
 
 @app.route('/license', methods=['GET'])

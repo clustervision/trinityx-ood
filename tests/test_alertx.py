@@ -201,7 +201,7 @@ def test_with_no_trixd_here_every_route_reaches_luna_as_before_trixd(client, tri
 def test_with_no_trixd_here_the_page_asks_for_no_trixd_login(client, trixd, luna, monkeypatch):
     trixd(Answer(201, {'token': 'a luna token'}))
     monkeypatch.setattr(app.Helper, 'app_url', lambda self, request: {
-        'PROMQL_URL': 'p', 'APP_URL': 'a', 'ALERT_URL': 'l'})
+        'PROMQL_URL': 'p', 'APP_URL': 'a'})
     monkeypatch.setattr(app, 'render_template', lambda *args, **kwargs: '<html><body></body></html>')
     answer = client.get('/')
     assert answer.status_code == 200
@@ -362,7 +362,7 @@ def test_a_settings_save_relabels_every_rule_file_held_as_luna_did(client, trixd
 
 
 @pytest.mark.parametrize('protocol', ('http', 'https'))
-@pytest.mark.parametrize('path', ('prometheus/rules', 'luna/config/node'))
+@pytest.mark.parametrize('path', ('prometheus/rules', 'luna/config/node', 'alertmanager/alerts'))
 def test_every_trixd_call_has_one_retry_rule_whatever_the_protocol(source, monkeypatch, protocol, path):
     """A read answered 503 or 504 is asked twice more; a write and a 502 are never asked again."""
     rest, = load('alertx', 'rest')
@@ -571,7 +571,7 @@ class Busy(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    do_GET = do_PATCH = answer
+    do_GET = do_PATCH = do_POST = answer
 
     def log_message(self, *args):
         pass
@@ -604,3 +604,91 @@ def test_a_read_of_the_forward_to_luna_answered_503_is_asked_three_times_and_the
     answer = client.get('/get_nodes/')
     assert events(answer) == [('error', {'status': False, 'message': 'Luna does not answer'})]
     assert busy.seen == ['GET'] * 3
+
+
+# TRIX-2433: alerts and silences through trixd's alertmanager plugin
+ALERTMANAGER = 'http://localhost:7071/api/v1/alertmanager'
+AM_READS = {'/get_alerts': 'alerts', '/get_silences': 'silences', '/get_alertmanager': 'status'}
+AM_WRITES = {'/save_silence': 'actions/silence', '/expire_silence': 'actions/expire'}
+SILENCE = {'matchers': [{'label': 'alertname', 'value': 'NodeDown'}, {'label': 'hostname', 'value': 'node001'}],
+           'comment': 'disk swap', 'duration': '90m'}
+
+
+@pytest.mark.parametrize('route', AM_READS)
+def test_alerts_silences_and_status_are_read_from_trixd_as_it_answers_them(client, trixd, route):
+    held = {'source': 'alertmanager', 'count': 2, 'alerts': [
+        {'name': 'NodeDown', 'state': 'active', 'silenced_by': []},
+        {'name': 'DiskFull', 'state': 'suppressed', 'silenced_by': ['4b1c']}]}
+    trixd(Answer(200, held))
+    answer = client.get(route)
+    assert answer.status_code == 200
+    assert answer.get_json() == held
+    assert [(method, address) for method, address, _ in trixd.calls] == [('get', f'{ALERTMANAGER}/{AM_READS[route]}')]
+
+
+def test_a_silence_is_made_in_the_callers_name_whatever_the_page_says(client, trixd):
+    trixd(Answer(200, {'silence_id': '4b1c', 'created_by': 'harry'}))
+    answer = client.post('/save_silence', json={**SILENCE, 'createdBy': 'admin', 'created_by': 'admin'})
+    assert answer.status_code == 200
+    assert answer.get_json() == {'silence_id': '4b1c', 'created_by': 'harry'}
+    assert trixd.calls == [('post', f'{ALERTMANAGER}/actions/silence', SILENCE)]
+
+
+def test_a_silence_is_ended_early_through_trixd(client, trixd):
+    trixd(Answer(200, {'silence_id': '4b1c', 'expired_by': 'harry'}))
+    answer = client.post('/expire_silence', json={'silence_id': '4b1c'})
+    assert answer.status_code == 200
+    assert trixd.calls == [('post', f'{ALERTMANAGER}/actions/expire', {'silence_id': '4b1c'})]
+
+
+@pytest.mark.parametrize('route', AM_WRITES)
+def test_what_trixd_refuses_on_a_silence_reaches_the_page_with_its_status(client, trixd, route):
+    trixd(Answer(403, {'message': 'this needs operator; you hold reader'}))
+    answer = client.post(route, json={**SILENCE, 'silence_id': '4b1c'})
+    assert (answer.status_code, answer.get_json()) == (403, {'response': 'this needs operator; you hold reader'})
+
+
+def test_alertmanager_away_is_trixds_502_and_reason(client, trixd):
+    trixd(Answer(502, {'message': 'Alertmanager is not answering'}))
+    answer = client.get('/get_silences')
+    assert (answer.status_code, answer.get_json()) == (502, {'response': 'Alertmanager is not answering'})
+
+
+@pytest.mark.parametrize('route', AM_WRITES)
+def test_a_silence_request_that_is_not_a_document_is_refused_and_never_sent(client, trixd, route):
+    answer = client.post(route, data='[]', content_type='application/json')
+    assert answer.status_code == 400
+    assert trixd.calls == []
+
+
+@pytest.mark.parametrize('route', [*AM_READS, *AM_WRITES])
+def test_with_no_trixd_here_alerts_and_silences_say_they_need_it_and_call_nothing(client, trixd, luna, route):
+    trixd(Answer(201, {'token': 'a luna token'}))
+    answer = client.post(route, json=SILENCE) if route in AM_WRITES else client.get(route)
+    assert answer.status_code == 503
+    assert 'need trixd' in answer.get_json()['response']
+    assert [address for _, address, _ in trixd.calls if not address.endswith('/token')] == []
+
+
+def test_a_silence_trixd_answers_503_is_sent_once_and_shown(client, busy):
+    answer = client.post('/save_silence', json=SILENCE)
+    assert busy.seen == ['POST']
+    assert (answer.status_code, answer.get_json()) == (503, {'response': 'Luna does not answer'})
+
+
+def test_a_read_of_the_alerts_answered_503_is_asked_three_times(client, busy):
+    answer = client.get('/get_alerts')
+    assert busy.seen == ['GET'] * 3
+    assert answer.status_code == 503
+
+
+def test_no_way_to_alertmanager_is_left_in_the_page_or_the_routes(client, trixd, monkeypatch, tmp_path):
+    (tmp_path / 'admin.txt').write_text('a planted password')
+    # setitem on the module's globals: the old build reads the folder from there, the new one never
+    monkeypatch.setitem(app.Helper.app_url.__globals__, 'ALERT_MANAGER_DIR', str(tmp_path))
+    monkeypatch.setattr(app.Helper, 'detect_protocol', lambda self, host, port, timeout=2: 'http')
+    assert client.post('/proxy_post?url=http://127.0.0.1:1/', json={}).status_code == 404
+    page = client.get('/')
+    assert page.status_code == 200
+    assert 'a planted password' not in page.get_data(as_text=True)
+    assert 'ALERT_URL' not in page.get_data(as_text=True)

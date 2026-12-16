@@ -5,7 +5,6 @@ declare global {
     interface Window {
         PROMQL_URL: string;
         APP_URL: string;
-        ALERT_URL: string;
     }
 }
 

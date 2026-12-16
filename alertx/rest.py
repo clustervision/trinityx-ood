@@ -55,6 +55,7 @@ class Rest():
         self.trixd = trixd_client.Trixd()
         self.daemon = f'{self.trixd.base}/luna'
         self.prometheus = f'{self.trixd.base}/prometheus'
+        self.alertmanager = f'{self.trixd.base}/alertmanager'
         self.security = self.trixd.verify
         urllib3.disable_warnings()
         self.session = Session()
@@ -63,7 +64,7 @@ class Rest():
         trixd_retries = Retry(
             total=2, connect=0, read=0, backoff_factor=0.5, status_forcelist=[503, 504], allowed_methods={'GET'},
             raise_on_status=False, respect_retry_after_header=False)
-        for mount in (self.prometheus, self.daemon):
+        for mount in (self.prometheus, self.daemon, self.alertmanager):
             self.session.mount(mount, HTTPAdapter(max_retries=trixd_retries))
         # a token trixd no longer takes is replaced once and the call resent
         self.session.hooks['response'].append(self.trixd.resend_on_401)
@@ -161,6 +162,27 @@ class Rest():
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
             raise trixd_client.Unanswered(f'trixd did not answer: {error}') from error
         return 200, 'The rules are saved and Prometheus has reloaded them.'
+
+
+    def alertmanager_call(self, method: str, path: str, body: dict = None, query: dict = None) -> dict:
+        """
+        One call to trixd's alertmanager plugin, its answer as trixd gives it. The person
+        a silence is recorded against is the token's, never anything the page sends.
+        """
+        headers = {'x-access-tokens': self.get_token()}
+        daemon_url = f'{self.alertmanager}/{path}'
+        self.logger.info(f'{method.upper()} URL => {daemon_url}')
+        try:
+            answer = getattr(self.session, method)(url=daemon_url, json=body, params=query, headers=headers,
+                                                   timeout=TRIXD_TIMEOUT, verify=self.security)
+            self.logger.info(f'Response {answer.content} & HTTP Code {answer.status_code}')
+            if answer.status_code >= 400:
+                raise trixd_client.Declined(self.said(answer), answer.status_code)
+            return answer.json()
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
+            raise trixd_client.Unanswered(f'trixd did not answer: {error}') from error
+        except requests.exceptions.JSONDecodeError as error:
+            raise trixd_client.Declined(f'trixd answered {path} with something other than JSON', 502) from error
 
 
     def get_luna_nodes(self):

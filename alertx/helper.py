@@ -28,13 +28,10 @@ __maintainer__  = "Sumit Sharma"
 __email__       = "sumit.sharma@clustervision.com"
 __status__      = "Development"
 
-import os
 from time import time
-from urllib.parse import urlparse, urlunparse
 import requests
 import urllib3
 from flask import url_for
-from constant import ALERT_MANAGER_DIR
 from log import Log
 
 urllib3.disable_warnings()
@@ -82,7 +79,7 @@ class Helper():
         """
         This method will provide the URL's for the frontend application.
         """
-        response = {"PROMQL_URL": "", "APP_URL": "", "ALERT_URL": ""}
+        response = {"PROMQL_URL": "", "APP_URL": ""}
         scheme = request.headers.get('X-Forwarded-Proto', request.scheme)
         full_url = f"{scheme}://{request.host}{request.path}"
         full_url = full_url[:-1]
@@ -93,48 +90,4 @@ class Helper():
         PROMQL_URL = f"{promql_scheme}://{hostname}:9090"
         response['PROMQL_URL'] = PROMQL_URL
         response['APP_URL'] = APP_URL
-        credentials = self.get_alert_manager_credential()
-        if isinstance(credentials, dict):
-            alert_scheme = self.detect_protocol(hostname, 9093)
-            raw_url = f"{alert_scheme}://{hostname}:9093/api/v2/alerts"
-            parsed_url = urlparse(raw_url)
-            ALERT_URL = urlunparse((
-                parsed_url.scheme,
-                f"{credentials['user']}:{credentials['password']}@{parsed_url.netloc}",
-                parsed_url.path,
-                parsed_url.params,
-                parsed_url.query,
-                parsed_url.fragment
-            ))
-            response['ALERT_URL'] = ALERT_URL
-        else:
-            response['ALERT_URL'] = f"ERROR :: {credentials}"
         return response
-
-
-    def get_alert_manager_credential(self):
-        """
-        This method will provide the alert manager credentials.
-        """
-        credentials = ""
-        if not os.path.isdir(ALERT_MANAGER_DIR):
-            credentials = f"Directory '{ALERT_MANAGER_DIR}' does not exist."
-        try:
-            files = [f for f in os.listdir(ALERT_MANAGER_DIR) if os.path.isfile(os.path.join(ALERT_MANAGER_DIR, f))]
-        except Exception as e:
-            files = []
-            credentials = f"ERROR :: Unable to read the files in '{ALERT_MANAGER_DIR}' :: {str(e)}"
-            return credentials
-        if len(files) == 1:
-            file_name, _ = os.path.splitext(files[0])
-            file_path = os.path.join(ALERT_MANAGER_DIR, files[0])
-            with open(file_path, 'r', encoding='utf-8') as file:
-                content = file.read().strip()
-            if not content:
-                credentials = f"File '{file_path}' is empty."
-            else:
-                credentials =  {"user": file_name, "password": content}
-        else:
-            credentials = f"Expected 1 file, but found {len(files)} files in '{ALERT_MANAGER_DIR}'."
-        return credentials
-

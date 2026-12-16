@@ -2,6 +2,7 @@
 
 import StatusAlerts from '@/components/StatusAlerts.vue';
 import AlertsSilence from '@/components/AlertsSilence.vue';
+import SilencesList from '@/components/SilencesList.vue';
 
 </script>
 
@@ -77,18 +78,12 @@ interface Prometheus {
 };
 
 interface AlertManager {
+  name: string;
+  state: string;
+  starts_at: string;
+  silenced_by: string[];
+  inhibited_by: string[];
   annotations: {description: string;};
-  endsAt: string;
-  fingerprint: string;
-  receivers: [{name: string;}],
-  startsAt: string;
-  status: {
-    inhibitedBy: [];
-    silencedBy: [];
-    state: string;
-  },
-  updatedAt: string;
-  generatorURL: string;
   labels: {
     alertname: string;
     category: string;
@@ -122,14 +117,6 @@ export default defineComponent({
       type: String,
       required: true,
     },
-    alertURL: {
-      type: String,
-      required: true,
-    },
-    silenceAPI: {
-      type: String,
-      required: true,
-    },
   },
 
   data() {
@@ -137,7 +124,7 @@ export default defineComponent({
       silenceMessages: [] as string[],
       dataFrom: '',
       selectedRows: [] as Array<{ alert: string; hostname: string }>,
-      rows: [] as {alert: string; nhc: boolean; state: string; severity: keyof typeof severity_order; eventTime: string; hostname: string; exporter: string; job: string; rule: AlertRules[]; alerts: Alerts[]; }[],
+      rows: [] as {alert: string; nhc: boolean; state: string; silenced?: boolean; inhibited?: boolean; severity: keyof typeof severity_order; eventTime: string; hostname: string; exporter: string; job: string; rule: AlertRules[]; alerts: Alerts[]; }[],
       alerts: [],
       noRowsAlertManager: '',
       noRowsPrometheus: '',
@@ -333,22 +320,14 @@ export default defineComponent({
       }
 
       if (this.dataFrom === "" || this.dataFrom === "Alert Manager" || this.noRowsAlertManager !== '') {
-        const url = new URL(this.alertURL);
-          url.username = '';
-          url.password = '';
-          const sanitizedUrl = url.href;
-      if (this.alertURL.includes("http")) {
-        
-
         try {
-          const alert_manager_Url = `${this.url}/proxy?url=${this.alertURL}`;
-          const alert_manager = await axios.get(alert_manager_Url, { timeout: 5000 });
-
-          
-
-          if (alert_manager.status === 200) {
-            alert_manager.data.forEach((alert: AlertManager) => {
-              if (alert.status.state !== "suppressed"){
+          const alert_manager = await axios.get(`${this.url}/get_alerts`, { timeout: 15000 });
+          if (alert_manager.data.source !== "alertmanager") {
+            // trixd read Prometheus while Alertmanager is away: nothing can be silenced
+            this.noRowsAlertManager = `<strong>[Alert Manager] :: ${alert_manager.data.degraded || "Alertmanager is away."}\n\t Falling back to Prometheus data.</strong>`;
+            this.noRowsTypeAlertManager = 'warning';
+          } else {
+            alert_manager.data.alerts.forEach((alert: AlertManager) => {
                 let ruleBelongs;
                 let alertsBelongs;
                 if (alert_groups.length !== 0){
@@ -362,9 +341,11 @@ export default defineComponent({
                   this.rows.push({
                     alert: alert.labels.alertname,
                     nhc: String(alert.labels.nhc) === 'true',
-                    state: alert.status.state,
+                    state: alert.state,
+                    silenced: alert.silenced_by.length > 0,
+                    inhibited: alert.inhibited_by.length > 0,
                     severity: alert.labels.severity as keyof typeof severity_order,
-                    eventTime: this.parseTimestamp(alert.startsAt),
+                    eventTime: this.parseTimestamp(alert.starts_at),
                     hostname: alert.labels.hostname,
                     exporter: alert.labels.exporter,
                     job: alert.labels.job,
@@ -374,35 +355,22 @@ export default defineComponent({
                   this.dataFrom = "Alert Manager";
                   this.sortRowsBySeverity();
                 }
-              }
-
             });
             this.noRowsAlertManager = '';
             this.noRowsTypeAlertManager = '';
             if (this.rows.length === 0){
-              this.noRowsAlertManager = `<strong>[Alert Manager] :: There is no alerts coming from Alert Manager, so falling back to Promethues Data to get the Alerts. \n\t [${sanitizedUrl}].</strong>`;
+              this.noRowsAlertManager = `<strong>[Alert Manager] :: There is no alerts coming from Alert Manager, so falling back to Promethues Data to get the Alerts.</strong>`;
               this.noRowsTypeAlertManager = 'info';
             } else { alertData = true; }
-          } else {
-            this.noRowsAlertManager = `<strong>[Alert Manager] :: Error fetching Alerts from [${sanitizedUrl}] Status: ${alert_manager.status}.</strong>`;
-            this.noRowsTypeAlertManager = 'warning';
           }
         } catch (error: unknown) {
-          if (error instanceof Error) {
-            this.noRowsAlertManager = `<strong>[Alert Manager] :: Could not read from Alert Manager: \n\t ${error.message}: ${sanitizedUrl}`;
-            this.noRowsAlertManager += `\n\t Please ensure Alert Manager service is running and the port can be reached.`;
-            this.noRowsAlertManager += `\n\t Falling back to Prometheus data.</strong>`;
-          } else {
-            this.noRowsAlertManager = `<strong>[Alert Manager] :: ${error}</strong>`;
-          }
+          const reason = error instanceof AxiosError ? (error.response?.data?.response || error.message) : String(error);
+          this.noRowsAlertManager = `<strong>[Alert Manager] :: Could not read the alerts through trixd: \n\t ${reason}`;
+          this.noRowsAlertManager += `\n\t Falling back to Prometheus data.</strong>`;
           this.noRowsTypeAlertManager = 'danger';
         }
-      } else {
-        this.noRowsAlertManager = `<strong>[Alert Manager] :: URL is incorrect: ${sanitizedUrl}</strong>`;
-        this.noRowsTypeAlertManager = 'danger';
-      }
     }
-    
+
       if (alertData === false) {
         if (this.dataFrom === "" || this.dataFrom === "Prometheus" || this.noRowsAlertManager !== '') {
           
@@ -527,7 +495,8 @@ export default defineComponent({
 
 <template>
   <div v-for="(msg, index) in silenceMessages" :key="index" class="alert alert-primary" role="alert" v-html="msg"></div>
-  <AlertsSilence v-if="dataFrom === 'Alert Manager'" :alerts="selectedRows" :silenceAPI="`${url}/proxy_post?url=${silenceAPI}`" modalId="silenceAlerts" @silence-message="handleSilenceMessage" @modal-open="stopAutoReload" @modal-close="startAutoReload" />
+  <AlertsSilence v-if="dataFrom === 'Alert Manager'" :alerts="selectedRows" :url="url" modalId="silenceAlerts" @silence-message="handleSilenceMessage" @modal-open="stopAutoReload" @modal-close="startAutoReload" />
+  <SilencesList :url="url" modalId="silencesList" @modal-open="stopAutoReload" @modal-close="startAutoReload" />
   <h4 class="fw-bold py-3 mb-4">
     <div class="d-flex justify-content-between align-items-center">
       <div v-if="dataFrom">
@@ -538,6 +507,7 @@ export default defineComponent({
       </div>
       <div class="d-flex">
         <button v-if="dataFrom === 'Alert Manager'" type="button" class="btn btn-sm btn-info me-2" @click="silentAlerts">Silent Alerts</button>
+        <button type="button" class="btn btn-sm btn-info me-2" data-bs-toggle="modal" data-bs-target="#silencesList">Silences</button>
         <button type="button" :class="['btn', 'btn-sm', ' me-2', autoReload ? 'btn-success' : 'btn-warning']" @click="toggleAutoReload">{{ autoReload ? "Stop Auto Reload" : "Start Auto Reload" }}</button>
         <button type="button" :class="['btn', 'btn-sm', dataFrom === 'Alert Manager' ? 'btn-secondary' : 'btn-primary']" @click="toggleData">{{ dataFrom === 'Alert Manager' ? "Prometheus" : "Alert Manager" }}</button>
     </div>
@@ -575,7 +545,9 @@ export default defineComponent({
           <td>
             <a href="#" @click.prevent="openStatusModal(row)">{{ row.alert }}</a>
           </td>
-          <td><span class="badge me-1" :class="{'bg-label-secondary': row.state === 'inactive', 'bg-label-danger': row.state === 'firing', 'bg-label-warning': row.state === 'pending', 'bg-label-success': row.state === 'active', 'bg-label-info': row.state === 'suppressed'}" >{{ row.state }}</span></td>
+          <td><span class="badge me-1" :class="{'bg-label-secondary': row.state === 'inactive', 'bg-label-danger': row.state === 'firing', 'bg-label-warning': row.state === 'pending', 'bg-label-success': row.state === 'active', 'bg-label-info': row.state === 'suppressed'}" >{{ row.state }}</span>
+            <span v-if="row.silenced" class="badge bg-label-info me-1">silenced</span>
+            <span v-if="row.inhibited" class="badge bg-label-secondary me-1">inhibited</span></td>
           <td><span class="badge me-1" :class="{'bg-label-info': row.severity === 'info', 'bg-label-warning': row.severity === 'warning', 'bg-label-danger': row.severity === 'danger', 'bg-label-dark': row.severity === 'critical' }" >{{ row.severity }}</span></td>
           <td><span class="badge me-1" :class="{'bg-label-primary': row.nhc === true, 'bg-label-warning': row.nhc === false || row.nhc === undefined }" >{{ row.nhc === true ? true : false }}</span></td>
           <td>{{ row.eventTime }}</td>

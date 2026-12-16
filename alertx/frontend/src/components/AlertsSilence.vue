@@ -3,7 +3,6 @@ import { onMounted, onUnmounted, ref } from "vue";
 import axios from 'axios';
 import { Modal } from 'bootstrap';
 
-const startAt = ref('');
 const endAt = ref('');
 const comment = ref('');
 const errorMessage = ref<string[]>([]);
@@ -41,90 +40,47 @@ function validateDays(event: Event) {
 }
 
 async function applySilence() {
-  const payloads: {
-    matchers: { name: string; value: string; isRegex: boolean }[];
-    startsAt: string;
-    endsAt: string;
-    createdBy: string;
-    comment: string;
-  }[] = [];
-
-  const uniqueAlerts = props.alerts.map(alert => ({
-    alertname: alert.alert,
-    hostname: alert.hostname || null
-  }));
-
-  for (const alert of uniqueAlerts) {
-    const matchers = [
-      {
-        name: "alertname",
-        value: alert.alertname,
-        isRegex: false
-      }
-    ];
-
-    if (alert.hostname) {
-      matchers.push({
-        name: "hostname",
-        value: alert.hostname,
-        isRegex: false
-      });
+  errorMessage.value = [];
+  // trixd starts every silence now; it ends after a duration or at a given time
+  const ending: { duration?: string; ends_at?: string } = {};
+  if (useDateTime.value === 'false') {
+    const total = days.value * 1440 + hours.value * 60 + minutes.value;
+    if (!total) {
+      errorMessage.value.push(`Please Provide either day or hours or minutes or combinations of them.`);
+      return;
     }
-
-    if (useDateTime.value === 'false') {
-      if (!days.value && !hours.value && !minutes.value) {
-        errorMessage.value.push(`Please Provide either day or hours or minutes or combinations of them.`);
-        return;
-      }
-      const now = new Date();
-      const endTime = new Date(now.getTime() + (days.value * 24 * 60 * 60 * 1000) + (hours.value * 60 * 60 * 1000) + (minutes.value * 60 * 1000));
-      startAt.value = now.toISOString();
-      endAt.value = endTime.toISOString();
-    } else {
-      if (startAt.value === '') {
-        errorMessage.value.push(`Start time is required.`);
-      }
-      if (endAt.value === '') {
-        errorMessage.value.push(`End time is required.`);
-      }
-      if (errorMessage.value.length > 0) {
-        return;
-      }
-      const startDate = new Date(startAt.value);
-      const endDate = new Date(endAt.value);
-      if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
-        errorMessage.value.push(`Invalid date format for Start or End time.`);
-        continue;
-      }
-      if (startDate >= endDate) {
-        errorMessage.value.push(`Start time must be before End time.`);
-        continue;
-      }
+    ending.duration = `${total}m`;
+  } else {
+    const endDate = new Date(endAt.value);
+    if (endAt.value === '' || isNaN(endDate.getTime())) {
+      errorMessage.value.push(`End time is required.`);
+      return;
     }
-    
-
-    const payload = {
-      matchers,
-      startsAt: new Date(startAt.value).toISOString(),
-      endsAt: new Date(endAt.value).toISOString(),
-      createdBy: "admin",
-      comment: comment.value || "Silence for maintenance"
-    };
-
-    payloads.push(payload);
+    if (endDate <= new Date()) {
+      errorMessage.value.push(`End time must be in the future.`);
+      return;
+    }
+    ending.ends_at = endDate.toISOString();
   }
-  for (const payload of payloads) {
+
+  for (const alert of props.alerts) {
+    const matchers = [{ label: "alertname", value: alert.alert }];
+    if (alert.hostname) {
+      matchers.push({ label: "hostname", value: alert.hostname });
+    }
+    const payload = { matchers, comment: comment.value || "Silence for maintenance", ...ending };
     try {
-      const response = await axios.post(props.silenceAPI, payload);
-      const message = `Alert ${payload.matchers[0].value} silenced successfully. Silence ID: <strong>${response.data.silenceID}</strong>`;
+      const response = await axios.post(`${props.url}/save_silence`, payload);
+      const message = `Alert ${alert.alert} silenced by <strong>${response.data.created_by}</strong>. Silence ID: <strong>${response.data.silence_id}</strong>`;
       emit('silence-message', message);
-      const modalEl = document.getElementById("silenceAlerts");
-      if (modalEl) {
-        const bootstrapModal = Modal.getInstance(modalEl) || new Modal(modalEl);
-        bootstrapModal.hide();
-      }
-    } catch (error) {
-      console.error("Error creating silence:", error);
+    } catch (error: any) {
+      errorMessage.value.push(`Alert ${alert.alert} was not silenced: ${error.response?.data?.response || error.message}`);
+    }
+  }
+  if (errorMessage.value.length === 0) {
+    const modalEl = document.getElementById(props.modalId);
+    if (modalEl) {
+      (Modal.getInstance(modalEl) || new Modal(modalEl)).hide();
     }
   }
 }
@@ -132,7 +88,7 @@ async function applySilence() {
 const props = defineProps<{
   alerts: { alert: string; hostname: string }[];
   modalId: string;
-  silenceAPI: string;
+  url: string;
 }>();
 
 const emit = defineEmits(["silence-message", "modal-open", "modal-close"]);
@@ -143,7 +99,6 @@ onMounted(() => {
     modalElement.addEventListener("shown.bs.modal", () => emit("modal-open"));
     modalElement.addEventListener("hidden.bs.modal", () => {
       emit("modal-close");
-      startAt.value = '';
       endAt.value = '';
       comment.value = '';
       errorMessage.value = [];
@@ -187,23 +142,19 @@ onUnmounted(() => {
               <div class="row g-3 mb-4">
 
                 <div class="col-12 p-3 rounded border silent-choose">
-                  <label class="form-label d-block">Silent Mode Start</label>
+                  <label class="form-label d-block">Silent Until</label>
                   <div class="form-check form-check-inline">
                     <input class="form-check-input" type="radio" id="fromNow" value="false" v-model="useDateTime">
-                    <label class="form-check-label" for="fromNow">Silent from Now</label>
+                    <label class="form-check-label" for="fromNow">For a Duration</label>
                   </div>
                   <div class="form-check form-check-inline">
                     <input class="form-check-input" type="radio" id="fromTime" value="true" v-model="useDateTime">
-                    <label class="form-check-label" for="fromTime">Silent from a Specific Time</label>
+                    <label class="form-check-label" for="fromTime">Until a Specific Time</label>
                   </div>
                 </div>
                 
                 <!-- Option 1: Datetime-local inputs -->
                 <template v-if="useDateTime === 'true'">
-                  <div class="col-md-6">
-                    <label for="startAt" class="form-label">Start Time</label>
-                    <input type="datetime-local" class="form-control" id="startAt" v-model="startAt">
-                  </div>
                   <div class="col-md-6">
                     <label for="endAt" class="form-label">End Time</label>
                     <input type="datetime-local" class="form-control" id="endAt" v-model="endAt">
@@ -229,7 +180,7 @@ onUnmounted(() => {
               <div class="row g-3 mb-4">
                 <div class="col-md-10">
                   <label for="comment" class="form-label">Comment</label>
-                  <textarea type="text" class="form-control" id="comment" placeholder="Comment"></textarea>
+                  <textarea type="text" class="form-control" id="comment" placeholder="Comment" v-model="comment"></textarea>
                 </div>
                 <div class="col-md-2 d-flex align-items-end">
                   <button type="button" class="btn btn-primary w-100" @click="applySilence">Apply Silence</button>

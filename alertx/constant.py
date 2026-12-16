@@ -59,6 +59,5 @@ RELABEL_BATCH_SIZE = 100
 
 LOG_DIR = '/var/log/luna'
 TRIX_CONFIG = '/trinity/local/etc/prometheus_server/rules/trix.rules'
-ALERT_MANAGER_DIR = '/etc/trinity/passwords/prometheus'
 APP_STATE = True # False for Development, True for Production
 LOG_FILE = '/var/log/luna/luna2-web.log' if APP_STATE is True else '/tmp/luna2-web-dev.log'
