@@ -37,8 +37,8 @@ if os.path.exists(home_dir) and os.access(home_dir, os.R_OK | os.W_OK):
 else:
     HOME_ERROR = f"The home directory '{home_dir}' does not exist or lacks read/write permissions."
 
-INI_FILE = '/trinity/local/ondemand/3.0/config/luna.ini'
-LICENSE = '/trinity/local/ondemand/3.0/LICENSE.txt'
+INI_FILE = '/trinity/local/ondemand/3.1/config/luna.ini'
+LICENSE = '/trinity/local/ondemand/3.1/LICENSE.txt'
 LOG_DIR = '/var/log/luna'
 LOG_FILE = '/var/log/luna/luna2-web.log'
 APP_STATE = True  # False for Development, True for Production

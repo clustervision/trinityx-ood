@@ -40,7 +40,7 @@ import trixd_client
 from base.config import get_configs
 
 CONFIGS = get_configs()
-LICENSE = '/trinity/local/ondemand/3.0/LICENSE.txt'
+LICENSE = '/trinity/local/ondemand/3.1/LICENSE.txt'
 TABLE_CAP = 'User Management'
 
 app = Flask(__name__, static_url_path='/')

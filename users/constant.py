@@ -32,7 +32,7 @@ __status__      = "Development"
 # these files; with neither readable, the defaults below name trixd on this controller.
 TRIXD_PERSON_INI = '~/.trixd/trixd.ini'
 TRIXD_PERSON_TOKEN = '~/.trixd/token'
-TRIXD_CONFIG_INI = '/trinity/local/ondemand/3.0/config/trixd.ini'
+TRIXD_CONFIG_INI = '/trinity/local/ondemand/3.1/config/trixd.ini'
 TRIXD_DEFAULT_SOCKET = '/run/trixd/peercred.sock'
 TRIXD_DEFAULT_ENDPOINT = 'localhost:7071'
 TRIXD_DEFAULT_PROTOCOL = 'http'

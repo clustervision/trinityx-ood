@@ -24,7 +24,7 @@ Setup file, will build the pip package for the project.
 __author__      = 'Sumit Sharma'
 __copyright__   = 'Copyright 2026, Trinity[OOD]'
 __license__     = 'GPLv3'
-__version__     = '3.0'
+__version__     = '3.1'
 __maintainer__  = 'Sumit Sharma'
 __email__       = 'sumit.sharma@clustervision.com'
 __status__      = 'Production'
@@ -51,7 +51,7 @@ def new_version():
     This Method will create a New version and update the Version file.
     """
     time_now = int(time())
-    version = f'3.0.{time_now}'
+    version = f'3.1.{time_now}'
     with open(f'{DIR}/VERSION.txt', 'w', encoding='utf-8') as ver:
         ver.write(version)
     return version

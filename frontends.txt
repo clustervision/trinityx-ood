@@ -1,8 +1,9 @@
 # Vue.js frontends built by CI into <folder>/app/assets/ before the pip package is made.
 #
-# Each build is also published as <package>-1.0.latest.tar.gz, the file older TrinityX
-# installs download and unpack themselves. <target> names the CI/CD variables holding
-# the upload folder: <target>_LOCATION (main) and <target>_DEV_LOCATION (development).
+# Each build is also packed as <package>-1.0.latest.tar.gz, the file TrinityX 16 downloads
+# and unpacks itself; it is no longer published (frontend-publish is switched off).
+# <target> names the CI/CD variables that held the upload folder: <target>_LOCATION
+# (main) and <target>_DEV_LOCATION (development).
 #
 # folder        package          target
 alertx          alertx-gui       ALERTX
