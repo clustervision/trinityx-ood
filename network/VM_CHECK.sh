@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run on the controller as root (or the OOD app user) after deploy.
 set -euo pipefail
-APP=/trinity/local/ondemand/3.0/network
+APP=/trinity/local/ondemand/3.1/network
 PY=/trinity/local/python/bin/python3
 OOD_HOST="${OOD_HOST:-yixin3-dev-ctrl001}"
 

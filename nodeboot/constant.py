@@ -29,8 +29,8 @@ __email__       = "sumit.sharma@clustervision.com"
 __status__      = "Development"
 
 
-INI_FILE = '/trinity/local/ondemand/3.0/config/luna.ini'
-LICENSE = '/trinity/local/ondemand/3.0/LICENSE.txt'
+INI_FILE = '/trinity/local/ondemand/3.1/config/luna.ini'
+LICENSE = '/trinity/local/ondemand/3.1/LICENSE.txt'
 
 # A person's own Luna login and token, where the luna command line keeps them.
 PERSON_INI_FILE = '~/.luna/luna.ini'

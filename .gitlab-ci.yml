@@ -8,17 +8,18 @@
 # once in ClusterVision/gitlab-cicd-pipelines rather than being copied into every project:
 #
 #   trinityx-ood-frontends-pipeline.yml  builds the frontends listed in frontends.txt
-#                                        into <folder>/app/assets/, and publishes the
-#                                        per-app tarballs older TrinityX installs download.
+#                                        into <folder>/app/assets/.
 #   pip-package-pipeline.yml             builds the pip package and publishes it,
 #                                        pointing the "latest" symlinks at that build.
 #
 # Branch -> stream:  main -> $LOCATION,  development -> $DEV_LOCATION.
 # Any other branch is built but not published.
 #
+# The package is version 3.1: its apps need trixd, which TrinityX 16 and 16.1 do not have.
+# Those keep installing the last 3.0 build, which stays next to it in the same folders.
+#
 # Required project CI/CD variables: LOCATION, DEV_LOCATION, IPADDRESS, SSH_USER,
-# SSH_PASSWORD; LOCATION_TRIX_16_1, DEV_LOCATION_TRIX_16_1 for the 16.1 tree; and
-# <target>_LOCATION, <target>_DEV_LOCATION for every target named in frontends.txt.
+# SSH_PASSWORD; LOCATION_TRIX_16_1, DEV_LOCATION_TRIX_16_1 for the 16.1 tree.
 #
 
 include:
@@ -38,12 +39,15 @@ stages:
   - check
   - publish
 
-# The package is made from the built assets, and the per-app tarballs are uploaded
-# only once the package is published, so both come from the same build.
+# The package is made from the built assets.
 build-job:
   needs: ["frontend-build"]
 
+# Switched off: the per-app tarballs carry no version in their name and only TrinityX 16
+# installs them, which stays on the apps made before trixd.
 frontend-publish:
+  rules:
+    - when: never
   needs:
     - job: frontend-build
       artifacts: true
@@ -51,7 +55,7 @@ frontend-publish:
       artifacts: false
 
 # The 16.1 tree has its own folder for this package; the shared publish-job serves one
-# tree. Its frontend files are the same as the 16 tree's, so they need no second upload.
+# tree.
 publish-job-16.1:
   extends: publish-job
   rules:
