@@ -31,20 +31,16 @@ __email__       = 'sumit.sharma@clustervision.com'
 __status__      = 'Development'
 
 import os
-import socket
 import sys
-from urllib.parse import urlsplit
 import requests
 import urllib3
 import json
-from flask import Flask, render_template, request, jsonify, stream_with_context, Response, g
+from flask import Flask, render_template, request, jsonify, stream_with_context, Response
 from flask_cors import CORS
-from constant import LICENSE, APP_STATE, INI_FILE, RELABEL_BATCH_SIZE, TRIXD_REACH_TIMEOUT
+from constant import LICENSE, APP_STATE, RELABEL_BATCH_SIZE
 from log import Log
 import rest
-import luna_rest
 import trixd_client
-import credentials
 from helper import Helper
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -101,71 +97,15 @@ def proxy():
         return jsonify({'error': str(exc)}), 500
 
 
-def trixd_answers() -> bool:
-    """
-    Something accepts a connection at trixd's address. Who is signed in plays no part.
-    """
-    where = trixd_client.place()
-    try:
-        address = urlsplit(f"{where['protocol']}://{where['endpoint']}")
-        port = address.port or (443 if where['protocol'] == 'https' else 80)
-        socket.create_connection((address.hostname, port), timeout=TRIXD_REACH_TIMEOUT).close()
-    except (OSError, ValueError):
-        return False
-    return True
-
-
-def trixd_here() -> bool:
-    """
-    trixd is the path whenever it can be reached; only without it does the tile talk to
-    Luna, as it did before trixd. Asked once per request, so one request never uses both.
-    """
-    if 'trixd_here' not in g:
-        g.trixd_here = trixd_answers()
-    return g.trixd_here
-
-
-def rules_client():
-    """
-    The rules through trixd, else through Luna; one client per request.
-    """
-    if 'rules_client' not in g:
-        g.rules_client = rest.Rest() if trixd_here() else luna_rest.Rest()
-    return g.rules_client
-
-
 @app.before_request
 def sign_in_gate():
     """
-    Nobody to sign in as yet: trixd's password prompt where trixd answers, else Luna's
-    login, as the Luna tiles ask for it; for the page's own calls, the reason.
+    Nobody to sign in to trixd as yet: the password prompt, or for the page's own calls
+    the reason.
     """
     if request.path.startswith('/app/assets/'):
         return None
-    if trixd_here():
-        return trixd_client.gate(request, TABLE_CAP, FAILURE)
-    if request.endpoint == 'luna_login' or credentials.choose(INI_FILE)[0] != credentials.LOGIN:
-        return None
-    return luna_refused(credentials.Refused(credentials.NOT_LOGGED_IN))
-
-
-@app.route('/luna_login', methods=['GET', 'POST'])
-def luna_login():
-    """
-    Log in to Luna as yourself, as luna access login does.
-    """
-    return credentials.login_page(request, TABLE_CAP, INI_FILE)
-
-
-@app.errorhandler(credentials.Refused)
-def luna_refused(refusal):
-    """
-    Luna turned the sign-in down: a page gets Luna's login form or message, the page's own
-    calls the reason under the key they read.
-    """
-    if request.accept_mimetypes.best_match(['application/json', 'text/html']) == 'text/html':
-        return credentials.refused(request, TABLE_CAP, INI_FILE, refusal)
-    return jsonify({FAILURE: str(refusal)}), refusal.status
+    return trixd_client.gate(request, TABLE_CAP, FAILURE)
 
 
 @app.route('/login', methods=['GET', 'POST'])
@@ -199,11 +139,6 @@ def home():
     """
     url = Helper().app_url(request)
     page = render_template("index.html", PROMQL_URL=url['PROMQL_URL'], APP_URL=url['APP_URL'])
-    if not trixd_here():
-        luna = luna_rest.Rest()
-        # a refused sign-in shows at once, as the login form or Luna's message
-        luna.get_token()
-        return credentials.show_source(page, luna.source)
     trixd = trixd_client.Trixd()
     # a refused sign-in shows at once, as the password prompt or trixd's message
     trixd.token()
@@ -218,11 +153,12 @@ def get_nodes(node: str = ""):
     /get_nodes/<node>- > Return hardware data for one specific node only.
     """
     if node:
-        status, hw_response = rules_client().get_node_hw(nodes = node, config = "hostnames")
+        status, hw_response = rest.Rest().get_node_hw(nodes = node, config = "hostnames")
         return jsonify(hw_response), 200 if status is True else 400
 
     def node_events():
-        status, luna_response = rules_client().get_luna_nodes()
+        client = rest.Rest()
+        status, luna_response = client.get_luna_nodes()
         if status is not True:
             yield sse_event("error", {"status": False, "message": "Failed to fetch Luna nodes", "response": luna_response})
             return
@@ -245,7 +181,7 @@ def get_nodes(node: str = ""):
 
         for hostname_chunk in chunk_list(hostnames, NODE_BATCH_SIZE):
             node_csv = ",".join(hostname_chunk)
-            status, hw_response = rules_client().get_node_hw(nodes=node_csv, config="hasconfig")
+            status, hw_response = client.get_node_hw(nodes=node_csv, config="hasconfig")
             processed += len(hostname_chunk)
             if status is True:
                 yield sse_event("batch", {"status": True, "data": hw_response, "nodes": hostname_chunk, "batch_size": len(hostname_chunk), "processed": processed, "total": total, "has_more": processed < total})
@@ -261,8 +197,6 @@ def get_nodes(node: str = ""):
             yield sse_event("error", {"status": False, "message": trixd_client.reason(refusal)})
         except trixd_client.Declined as declined:
             yield sse_event("error", {"status": False, "message": str(declined)})
-        except credentials.Refused as refusal:
-            yield sse_event("error", {"status": False, "message": str(refusal)})
 
     return Response(
         stream_with_context(event_stream()),
@@ -281,7 +215,7 @@ def save_config():
         return jsonify({FAILURE: 'Nothing was saved: the rules sent are not a document with a list of groups.'}), 400
     if not rest.Rest.by_category(rules)['groups'] and request.args.get('empty') != 'confirmed':
         return jsonify({FAILURE: 'Nothing was saved: this save removes every generic and service rule and was not confirmed.'}), 409
-    status, response = rules_client().post_rules(data=rules)
+    status, response = rest.Rest().post_rules(data=rules)
     return jsonify({"response": response}), status
 
 
@@ -290,7 +224,7 @@ def get_rules():
     """
     This method to show the monitor status and queue.
     """
-    check, configuration = rules_client().get_rules()
+    check, configuration = rest.Rest().get_rules()
     if check is True:
         return jsonify(configuration), 200
     else:
@@ -302,7 +236,7 @@ def save_nodes():
     """
     This method save the Node hardware.
     """
-    status, response = rules_client().post_nodes(data=request.json)
+    status, response = rest.Rest().post_nodes(data=request.json)
     return jsonify({"response": response}), status
 
 
@@ -311,7 +245,7 @@ def get_global():
     """
     This method will get the global settings for the Node Hardware.
     """
-    check, setting = rules_client().get_global_hw()
+    check, setting = rest.Rest().get_global_hw()
     if check is True:
         return jsonify(setting), 200
     else:
@@ -321,13 +255,10 @@ def get_global():
 @app.route('/set_global', methods=['POST'])
 def set_global():
     """
-    This method will save the global settings for the Node Hardware. Through trixd the
-    answer is a stream: the relabelling of the rule files held, batch by batch.
+    This method will save the global settings for the Node Hardware. The answer is a
+    stream: the relabelling of the rule files held, batch by batch.
     """
-    client = rules_client()
-    if not trixd_here():
-        status, response = client.post_global_hw(data=request.json)
-        return jsonify({"response": response}), status
+    client = rest.Rest()
     labels, nodes = client.post_global_hw(data=request.json)
     return Response(
         stream_with_context(relabel_events(client, labels, nodes)),
@@ -359,19 +290,14 @@ def relabel_events(client, labels: dict, nodes: list):
     yield sse_event("done", {"status": True, "processed": processed, "total": total})
 
 
-NEEDS_TRIXD = ('Alerts, silences and the Alertmanager status need trixd, which does not answer on this '
-               'controller. The alert rules are not affected.')
 # what a silence may carry from the page: who made it is the token's, never the page's
 SILENCE_KEYS = ('matchers', 'comment', 'duration', 'ends_at')
 
 
 def alertmanager(method: str, path: str, body: dict = None, query: dict = None):
     """
-    The page's call to trixd's alertmanager plugin. Without trixd there is no other way to
-    Alertmanager: the page is told so, and neither Luna nor Alertmanager is called.
+    The page's call to trixd's alertmanager plugin.
     """
-    if not trixd_here():
-        return jsonify({FAILURE: NEEDS_TRIXD}), 503
     return jsonify(rest.Rest().alertmanager_call(method, path, body, query)), 200
 
 

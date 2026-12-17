@@ -20,10 +20,6 @@ import requests
 from conftest import load
 
 app, trixd_client = load('alertx', 'app', 'trixd_client')
-# the Luna path's modules; None on a build without the Luna path, so that these tests fail
-# there on their assertions rather than in their setup
-luna_rest = getattr(app, 'luna_rest', None)
-credentials = getattr(app, 'credentials', None)
 
 NOWHERE = {'endpoint': 'localhost:7071', 'protocol': 'http', 'verify': False,
            'socket': '/run/trixd/peercred.sock', 'file': None}
@@ -64,11 +60,8 @@ class NotJson(Answer):
 
 @pytest.fixture
 def source(monkeypatch):
-    """The account the page signs in to trixd with, and whether trixd can be reached;
-    peercred and within reach unless a test says otherwise."""
-    chosen = {'source': trixd_client.PEERCRED, 'reached': True}
-    # raising=False: a build that does not ask for reach fails on the assertions instead
-    monkeypatch.setattr(app, 'trixd_answers', lambda: chosen['reached'], raising=False)
+    """The account the page signs in to trixd with; peercred unless a test says otherwise."""
+    chosen = {'source': trixd_client.PEERCRED}
     monkeypatch.setattr(trixd_client, 'place', lambda: dict(NOWHERE))
     monkeypatch.setattr(trixd_client, 'choose', lambda where: chosen['source'])
     monkeypatch.setattr(trixd_client.Trixd, 'token', lambda self, fresh=False: 'a token')
@@ -159,66 +152,6 @@ def test_a_trixd_that_does_not_answer_is_a_503_naming_the_address_and_the_socket
         assert (answer.status_code, answer.get_json()) == (503, said), route
 
 
-@pytest.fixture
-def luna(source, tmp_path, monkeypatch):
-    """No trixd within reach, and nobody to sign in to it as: no Luna login of the person's
-    own, and the luna.ini the installer renders for OnDemand."""
-    source['source'] = trixd_client.LOGIN
-    source['reached'] = False
-    monkeypatch.setenv('HOME', str(tmp_path))
-    ini = tmp_path / 'luna.ini'
-    ini.write_text('[API]\nUSERNAME = luna\nPASSWORD = secret\nENDPOINT = localhost:7050\n'
-                   'PROTOCOL = http\nVERIFY_CERTIFICATE = false\n')
-    for module in [module for module in (app, luna_rest) if module is not None]:
-        monkeypatch.setattr(module, 'INI_FILE', str(ini), raising=False)
-    if credentials is not None:
-        monkeypatch.setattr(credentials, '_ondemand_token', '')
-    return ini
-
-
-def test_with_no_trixd_here_every_route_reaches_luna_as_before_trixd(client, trixd, luna):
-    def answers(url):
-        if url.endswith('/token'):
-            return Answer(201, {'token': 'a luna token'})
-        if url.endswith('/import/prometheus_rules'):
-            return Answer(201, {}, 'text/plain')
-        return Answer(200, {'hw': {'nhc': False, 'disabled': False}, 'groups': []})
-    trixd(answers)
-    for route in READS:
-        assert client.get(route).status_code == 200, route
-    for route in WRITES:
-        assert client.post(route, json=BODIES[route]).status_code == 200, route
-    asked = sorted({address.split('?')[0] for _, address, _ in trixd.calls})
-    assert asked == ['http://localhost:7050/export/prometheus_hw_rules',
-                     'http://localhost:7050/export/prometheus_rules',
-                     'http://localhost:7050/export/prometheus_rules_settings',
-                     'http://localhost:7050/import/prometheus_hw_rules',
-                     'http://localhost:7050/import/prometheus_rules',
-                     'http://localhost:7050/import/prometheus_rules_settings',
-                     'http://localhost:7050/token']
-
-
-def test_with_no_trixd_here_the_page_asks_for_no_trixd_login(client, trixd, luna, monkeypatch):
-    trixd(Answer(201, {'token': 'a luna token'}))
-    monkeypatch.setattr(app.Helper, 'app_url', lambda self, request: {
-        'PROMQL_URL': 'p', 'APP_URL': 'a'})
-    monkeypatch.setattr(app, 'render_template', lambda *args, **kwargs: '<html><body></body></html>')
-    answer = client.get('/')
-    assert answer.status_code == 200
-    assert 'trixd' not in answer.get_data(as_text=True)
-
-
-def test_with_no_trixd_and_no_luna_account_the_page_gets_lunas_login(client, luna):
-    """As the Luna tiles do: the page's calls get the reason under their key, the page the form."""
-    luna.unlink()
-    for route in READS:
-        answer = client.get(route)
-        assert (answer.status_code, answer.get_json()) == (401, {'response': 'You are not logged in to Luna'}), route
-    page = client.get('/', headers={'Accept': 'text/html'})
-    assert page.status_code == 401
-    assert 'Luna login' in page.get_data(as_text=True) and 'name="password"' in page.get_data(as_text=True)
-
-
 def test_a_refused_sign_in_on_a_call_is_a_401_under_the_pages_key(client, monkeypatch):
     def refuse(self, fresh=False):
         raise trixd_client.Refused('trixd refused your peercred sign-in')
@@ -261,7 +194,6 @@ def test_an_account_the_peercred_socket_refuses_gets_the_password_prompt(tmp_pat
     monkeypatch.setattr(trixd_client, '_listening', lambda path: True)
     monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setattr(trixd_client, 'TRIXD_CONFIG_INI', str(tmp_path / 'no-ondemand.ini'))
-    monkeypatch.setattr(app, 'trixd_answers', lambda: True, raising=False)
     app.app.config['TESTING'] = True
     answer = app.app.test_client().get('/', headers={'Accept': 'text/html'})
     page = answer.get_data(as_text=True)
@@ -476,10 +408,8 @@ def test_a_batch_trixd_does_not_take_is_named_and_ends_the_relabelling(client, t
     assert last['message'].endswith('100 of 250 nodes were relabelled before it; save the setting again to relabel them all.')
 
 
-# trixd is the path whenever it can be reached; Luna only when it cannot, whoever is signed in.
-
-def test_with_trixd_within_reach_nobody_signed_in_gets_trixds_prompt_not_luna(client, trixd, luna, source):
-    source['reached'] = True
+def test_nobody_signed_in_gets_trixds_prompt(client, trixd, source):
+    source['source'] = trixd_client.LOGIN
     trixd(Answer(200, {'groups': []}))
     for route in READS:
         answer = client.get(route)
@@ -490,46 +420,32 @@ def test_with_trixd_within_reach_nobody_signed_in_gets_trixds_prompt_not_luna(cl
     assert trixd.calls == []
 
 
-def test_with_trixd_out_of_reach_reads_and_saves_go_to_luna_whoever_is_signed_in(client, trixd, luna, source):
-    source['source'] = trixd_client.PEERCRED
-
-    def answers(url):
-        if url.endswith('/token'):
-            return Answer(201, {'token': 'a luna token'})
-        if url.endswith('/import/prometheus_rules'):
-            return Answer(201, {}, 'text/plain')
-        return Answer(200, {'hw': {'nhc': False, 'disabled': False}, 'groups': []})
-    trixd(answers)
-    for route in READS:
-        assert client.get(route).status_code == 200, route
-    for route in WRITES:
-        assert client.post(route, json=BODIES[route]).status_code == 200, route
-    hosts = {address.split('/')[2] for _, address, _ in trixd.calls}
-    assert hosts == {'localhost:7050'}
-
-
-def test_reach_is_asked_once_for_a_request_however_many_calls_it_makes(client, trixd, monkeypatch):
-    asked = []
-    monkeypatch.setattr(app, 'trixd_answers', lambda: asked.append(1) or True, raising=False)
-    nodes = {'config': {'node': {f'node{number:03}': {'hostname': f'node{number:03}'} for number in range(1, 26)}}}
-    trixd(lambda url: Answer(200, nodes if url.endswith('/config/node') else {'nodes': []}))
-    seen = events(client.get('/get_nodes/'))
-    assert [name for name, _ in seen].count('batch') == 3
-    assert len(asked) == 1
-
-
-def test_reach_is_a_connection_to_trixds_address(monkeypatch):
-    listener = socket.socket()
-    listener.bind(('127.0.0.1', 0))
-    listener.listen(1)
-    port = listener.getsockname()[1]
+def test_a_trixd_nothing_answers_for_is_trixd_clients_reason_on_every_route_and_the_page(tmp_path, monkeypatch):
+    """No Luna to fall back to: the page shows why, as the Slurm and Users apps do."""
+    closed = socket.socket()
+    closed.bind(('127.0.0.1', 0))
+    port = closed.getsockname()[1]
+    closed.close()
     monkeypatch.setattr(trixd_client, 'place', lambda: {**NOWHERE, 'endpoint': f'127.0.0.1:{port}'})
-    reach = getattr(app, 'trixd_answers', lambda: None)
-    try:
-        assert reach() is True
-    finally:
-        listener.close()
-    assert reach() is False
+    monkeypatch.setattr(trixd_client, 'choose', lambda where, peercred=True: trixd_client.CONFIG)
+    monkeypatch.setenv('HOME', str(tmp_path))
+    ini = tmp_path / 'trixd.ini'
+    ini.write_text(f'[API]\nUSERNAME = ood\nPASSWORD = secret\nENDPOINT = 127.0.0.1:{port}\nPROTOCOL = http\n')
+    monkeypatch.setattr(trixd_client, 'TRIXD_CONFIG_INI', str(ini))
+    app.app.config['TESTING'] = True
+    client = app.app.test_client()
+    said = f'trixd did not answer at http://127.0.0.1:{port}/api/v1'
+    for route in (*READS, *AM_READS):
+        answer = client.get(route)
+        assert answer.status_code == 503, route
+        assert answer.get_json()['response'].startswith(said), route
+    for route in (*WRITES, *AM_WRITES):
+        answer = client.post(route, json=BODIES.get(route, SILENCE))
+        assert answer.status_code == 503, route
+        assert answer.get_json()['response'].startswith(said), route
+    page = client.get('/', headers={'Accept': 'text/html'})
+    assert page.status_code == 503
+    assert said in page.get_data(as_text=True) and 'Luna' not in page.get_data(as_text=True)
 
 
 # A save without rules empties both rule files in trixd, so it is never sent by accident.
@@ -661,15 +577,6 @@ def test_a_silence_request_that_is_not_a_document_is_refused_and_never_sent(clie
     assert trixd.calls == []
 
 
-@pytest.mark.parametrize('route', [*AM_READS, *AM_WRITES])
-def test_with_no_trixd_here_alerts_and_silences_say_they_need_it_and_call_nothing(client, trixd, luna, route):
-    trixd(Answer(201, {'token': 'a luna token'}))
-    answer = client.post(route, json=SILENCE) if route in AM_WRITES else client.get(route)
-    assert answer.status_code == 503
-    assert 'need trixd' in answer.get_json()['response']
-    assert [address for _, address, _ in trixd.calls if not address.endswith('/token')] == []
-
-
 def test_a_silence_trixd_answers_503_is_sent_once_and_shown(client, busy):
     answer = client.post('/save_silence', json=SILENCE)
     assert busy.seen == ['POST']
@@ -692,3 +599,13 @@ def test_no_way_to_alertmanager_is_left_in_the_page_or_the_routes(client, trixd,
     assert page.status_code == 200
     assert 'a planted password' not in page.get_data(as_text=True)
     assert 'ALERT_URL' not in page.get_data(as_text=True)
+
+
+def test_the_alerts_read_every_minute_are_logged_only_when_trixd_refuses_them(client, trixd, caplog):
+    caplog.set_level('INFO')
+    trixd(Answer(200, {'source': 'alertmanager', 'alerts': [{'name': 'a firing alert'}]}))
+    client.get('/get_alerts')
+    assert 'HTTP Code 200' in caplog.text and 'a firing alert' not in caplog.text
+    trixd(Answer(403, {'message': 'this needs reader; you hold none'}))
+    client.get('/get_alerts')
+    assert 'this needs reader; you hold none' in caplog.text

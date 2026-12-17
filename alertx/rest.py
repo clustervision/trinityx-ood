@@ -42,8 +42,8 @@ from constant import RELABEL_SECONDS_PER_NODE, TRIXD_TIMEOUT
 class Rest():
     """
     The Prometheus rules from trixd's prometheus plugin, and Luna's nodes through trixd's
-    forward to Luna; luna_rest.py calls Luna where trixd cannot be reached. The page keeps the shapes Luna's
-    export and import plugins answered, so the rules are translated here.
+    forward to Luna. The page keeps the shapes Luna's export and import plugins answered,
+    so the rules are translated here.
     """
 
     def __init__(self):
@@ -171,12 +171,13 @@ class Rest():
         """
         headers = {'x-access-tokens': self.get_token()}
         daemon_url = f'{self.alertmanager}/{path}'
-        self.logger.info(f'{method.upper()} URL => {daemon_url}')
         try:
             answer = getattr(self.session, method)(url=daemon_url, json=body, params=query, headers=headers,
                                                    timeout=TRIXD_TIMEOUT, verify=self.security)
-            self.logger.info(f'Response {answer.content} & HTTP Code {answer.status_code}')
+            # the page reads the alerts every minute: their list is logged only when the call fails
+            self.logger.info(f'{method.upper()} {daemon_url} => HTTP Code {answer.status_code}')
             if answer.status_code >= 400:
+                self.logger.info(f'Response {answer.content}')
                 raise trixd_client.Declined(self.said(answer), answer.status_code)
             return answer.json()
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:

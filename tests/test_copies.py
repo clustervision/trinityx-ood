@@ -13,8 +13,7 @@ import pytest
 
 from conftest import LUNA_TILES, ROOT, TRIXD_TILES
 
-# alertx calls Luna itself where trixd does not run, with the Luna tiles' credentials.py
-COPIES = [('credentials.py', LUNA_TILES + ['alertx']), ('trixd_client.py', TRIXD_TILES)]
+COPIES = [('credentials.py', LUNA_TILES), ('trixd_client.py', TRIXD_TILES)]
 
 
 @pytest.mark.parametrize('name, tiles', COPIES, ids=[name for name, _ in COPIES])
