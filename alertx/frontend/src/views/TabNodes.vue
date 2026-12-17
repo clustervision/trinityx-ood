@@ -622,6 +622,10 @@ interface ToastItem {
   toastClassName: string;
 }
 
+function reason(error: any): string {
+  return error.response?.data?.response || error.message;
+}
+
 interface resetObject {
   hostname: string;
   message: string;
@@ -1021,7 +1025,7 @@ export default {
         }
 
         console.error("Error fetching Rule Configuration:", error);
-        rule_message.value = `Failed to fetch Rule Configuration for ${hostname}: ${error}`;
+        rule_message.value = `Failed to fetch Rule Configuration for ${hostname}: ${reason(error)}`;
       }
     };
 
@@ -1106,7 +1110,7 @@ export default {
           });
         }
       } catch (error) {
-        Toast("Error saving selected nodes.", "bg-secondary");
+        Toast(`Error saving selected nodes: ${reason(error)}`, "bg-secondary");
         console.error("Error saving nodes:", error);
       }
 
@@ -1125,7 +1129,7 @@ export default {
           Toast(`ERROR[Global Settings] :: ${response.status}`, "bg-secondary");
         }
       } catch (error) {
-        Toast("Failed to fetch Global Settings.", "bg-secondary");
+        Toast(`Failed to fetch Global Settings: ${reason(error)}`, "bg-secondary");
         console.error("Error fetching Global Settings:", error);
       }
     };
@@ -1176,7 +1180,6 @@ export default {
       let isChecked = target.checked;
       let name = "";
       let answer = false;
-      let error_str = "";
 
       if (checkboxName === "disabled" && isChecked === true) {
         isChecked = false;
@@ -1203,39 +1206,9 @@ export default {
           await followRelabel(answered.body, name, answer);
           return;
         }
-        const response = { status: answered.status, data: await answered.json() };
-        if (!answered.ok) {
-          Toast(`ERROR :: ${response.data.response}`, "bg-secondary");
-          return;
-        }
-
-        if (response.status === 200) {
-          error_str = response.data.response;
-
-          if (response.data.response.length === 0) {
-            Toast(
-              `Global[${name}] is set to [${answer}] for All Nodes.`,
-              "bg-success"
-            );
-          } else {
-            response.data.response.forEach((result: resetObject) => {
-              let message = "";
-              let messageClass = "";
-
-              if (result.status) {
-                message = `Global[${name}] for ${result.hostname} is set to [${answer}].`;
-                messageClass = "bg-success";
-                Toast(message, messageClass);
-              } else {
-                message = `ERROR :: Global[${name}] for ${result.hostname} is ${result.message}.`;
-                messageClass = "bg-secondary";
-                error_message.value.push(message);
-              }
-            });
-          }
-        }
+        Toast(`ERROR :: ${(await answered.json()).response}`, "bg-secondary");
       } catch (error) {
-        Toast(`ERROR :: ${error_str} ${error}`, "bg-secondary");
+        Toast(`ERROR :: ${error}`, "bg-secondary");
         console.error("Error saving Global Settings:", error);
       }
     };

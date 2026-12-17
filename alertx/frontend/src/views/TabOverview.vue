@@ -105,10 +105,6 @@ export default defineComponent({
       type: String,
       required: true,
     },
-    alertURL: {
-      type: String,
-      required: true,
-    },
   },
   // components: {
   //   BoxIcon,

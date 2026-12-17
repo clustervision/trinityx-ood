@@ -16,9 +16,7 @@ import FooterBar from '@/views/FooterBar.vue';
 import { Modal } from 'bootstrap';
 
 const promQLurl = ref(window.PROMQL_URL || import.meta.env.VITE_PROMQL_URL);
-const alertURL = ref(window.ALERT_URL || import.meta.env.VITE_ALERT_URL);
 const statusAPI = promQLurl.value+'/api/v1/rules';
-const silenceAPI = alertURL.value.replace(/\/alerts$/, "/silences");
 const nodeListAPI = promQLurl.value+'/api/v1/query?query=max+by%28hostname%29+%28up%29';
 const GenericRulesFile = "/trinity/local/etc/prometheus_server/rules/trix.generic.rules";
 const ServiceRulesFile = "/trinity/local/etc/prometheus_server/rules/trix.service.rules";
@@ -482,10 +480,10 @@ let ServiceContent = JSON.stringify({}, null, 2);
           </ul>
           <div class="tab-content">
             <div class="tab-pane fade active show" id="tab-overview" role="tabpanel">
-              <TabOverview :isActive="activeTab === 'overview'" :isModalOpen="isModalOpen" :url = "url" :alertURL = "alertURL" :statusAPI = "statusAPI" :nodeListAPI = "nodeListAPI" @update:showSpinner="updateShowSpinner" />
+              <TabOverview :isActive="activeTab === 'overview'" :isModalOpen="isModalOpen" :url = "url" :statusAPI = "statusAPI" :nodeListAPI = "nodeListAPI" @update:showSpinner="updateShowSpinner" />
             </div>
             <div class="tab-pane fade" id="tab-alerts" role="tabpanel">
-              <TabStatus :isActive="activeTab === 'alerts'" :isModalOpen="isModalOpen" :url = "url" :alertURL = "alertURL" :statusAPI = "statusAPI" :silenceAPI="silenceAPI" @update:showSpinner="updateShowSpinner" />
+              <TabStatus :isActive="activeTab === 'alerts'" :isModalOpen="isModalOpen" :url = "url" :statusAPI = "statusAPI" @update:showSpinner="updateShowSpinner" />
             </div>
             <div class="tab-pane fade" id="tab-rules" role="tabpanel">
               <TabConfiguration
