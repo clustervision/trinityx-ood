@@ -141,7 +141,7 @@ class TestGresAutoDerivation:
 
     def test_gres_derived_for_gpu_node(self, slurm_app, slurm_files):
         cfg = _make_full_config()
-        slurm_app.save_configuration(cfg, slurm_files=slurm_files, backup=False)
+        slurm_app.save_configuration(cfg, slurm_files=slurm_files)
         gpu01 = next(n for n in cfg['nodes'] if n['name'] == 'gpu01')
         # gpu01 has gpu_A100 directly; the partition also carries gpu_H100 + fpga_v1
         # which now propagate to all nodes in that partition — check gpu:A100:4 present
@@ -151,7 +151,7 @@ class TestGresAutoDerivation:
     def test_gres_multi_preset_node(self, slurm_app, slurm_files):
         """gpu03 has gpu_H100 + fpga_v1 → Gres=gpu:H100:16,fpga:1"""
         cfg = _make_full_config()
-        slurm_app.save_configuration(cfg, slurm_files=slurm_files, backup=False)
+        slurm_app.save_configuration(cfg, slurm_files=slurm_files)
         gpu03 = next(n for n in cfg['nodes'] if n['name'] == 'gpu03')
         gres  = gpu03['properties'].get('Gres', '')
         assert 'gpu:H100:16' in gres
@@ -164,7 +164,7 @@ class TestGresAutoDerivation:
         for n in cfg['nodes']:
             if n['name'] == 'cpu01':
                 n['properties']['Gres'] = 'gpu:A100:4'
-        slurm_app.save_configuration(cfg, slurm_files=slurm_files, backup=False)
+        slurm_app.save_configuration(cfg, slurm_files=slurm_files)
         cpu01 = next(n for n in cfg['nodes'] if n['name'] == 'cpu01')
         assert 'Gres' not in cpu01['properties']
 
@@ -173,14 +173,14 @@ class TestGresAutoDerivation:
         cfg = _make_full_config()
         cfg['nodes'][0]['gres_preset_names'] = ['does_not_exist']
         # Should not raise
-        slurm_app.save_configuration(cfg, slurm_files=slurm_files, backup=False)
+        slurm_app.save_configuration(cfg, slurm_files=slurm_files)
 
     def test_type_omitted_when_empty(self, slurm_app, slurm_files):
         """If Type is empty, the Gres= string must be Name:Count, not Name::Count."""
         cfg = _make_full_config()
         # fpga_v1 has Type=''
         gpu03 = next(n for n in cfg['nodes'] if n['name'] == 'gpu03')
-        slurm_app.save_configuration(cfg, slurm_files=slurm_files, backup=False)
+        slurm_app.save_configuration(cfg, slurm_files=slurm_files)
         gres = gpu03['properties'].get('Gres', '')
         assert '::' not in gres, f"Double-colon in Gres= string: {gres!r}"
 
@@ -227,6 +227,23 @@ class TestGresConfRunningBlock:
         with open(slurm_files['gres']) as fh:
             content = fh.read()
         assert '/dev/nvidia' in content
+
+    def test_lines_written_into_the_configurators_block(self, slurm_app, slurm_files):
+        """With the configurator managing the files, its gres lines land in its own block."""
+        with open(slurm_files['gres']) as fh:
+            before = fh.read()
+        with open(slurm_files['gres'], 'w') as fh:
+            fh.write(before.replace('#### TrinityX Managed', '#### TrinityX-OOD Managed'))
+        try:
+            slurm_app.save_configuration(_make_full_config(), slurm_files=slurm_files,
+                                         manager=slurm_app.MANAGER_NAME_OOD)
+            with open(slurm_files['gres']) as fh:
+                content = fh.read()
+        finally:  # the file is shared by every test in the session
+            with open(slurm_files['gres'], 'w') as fh:
+                fh.write(before)
+        block = content.split('#### TrinityX-OOD Managed block start ####')[1].split('####')[0]
+        assert 'Type=A100' in block, content
 
     def test_managed_block_markers_present(self, slurm_app, slurm_files):
         cfg = _make_full_config()
@@ -355,7 +372,7 @@ class TestLoadConfigurationIntegration:
         """Every node dict returned must have gres_preset_names (even if empty)."""
         # Write some nodes first
         full_cfg = _make_full_config()
-        slurm_app.save_configuration(full_cfg, slurm_files=slurm_files, backup=False)
+        slurm_app.save_configuration(full_cfg, slurm_files=slurm_files)
         cfg = slurm_app.load_configuration(slurm_files=slurm_files)
         for node in cfg.get('nodes', []):
             assert 'gres_preset_names' in node, \
@@ -382,10 +399,6 @@ class TestGresPresetsRoute:
         rv = client.get('/json/configuration/gres_presets')
         data = json.loads(rv.data)
         assert isinstance(data, list)
-
-    def test_backup_param_accepted(self, client):
-        rv = client.get('/json/configuration/gres_presets?load_from_backup=true')
-        assert rv.status_code == 200
 
 
 class TestSaveRouteWithGres:

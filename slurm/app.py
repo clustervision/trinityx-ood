@@ -28,12 +28,13 @@ __status__ = "Development"
 
 import os
 import sys
-import re
 import shutil
 import tempfile
 import itertools
 
-from flask import Flask, render_template, request, jsonify, redirect, url_for
+import requests
+from flask import Flask, render_template, request, jsonify, url_for
+from markupsafe import escape
 from slurmlint.linter import lint
 
 from trinityx_config_blocks import ConfigFile
@@ -58,7 +59,6 @@ from helpers import (
     managed_by_ood,
 )
 import trixd_client
-from constant import TRIXD_ADMIN_ROLE
 
 
 
@@ -91,30 +91,7 @@ def validate_home_directory():
         raise Exception(HOME_ERROR)
     if request.endpoint in ('trixd_login', 'static'):
         return None
-    return trixd_client.gate(request, TABLE_CAP) or admins_only()
-
-
-class NotAnAdmin(trixd_client.Refused):
-    """
-    Signed in to trixd, but not as somebody who administers it.
-    """
-    status = 403
-
-
-def admins_only() -> None:
-    """
-    The tile changes the cluster's Slurm configuration: trixd is asked which role the
-    signed-in person holds, and only its administrators get the tile.
-    """
-    answer = trixd_client.Trixd().call('GET', 'auth/whoami')
-    try:
-        held = answer.json()
-    except ValueError:
-        held = {}
-    if answer.status_code != 200:
-        raise NotAnAdmin(held.get('message') or f'trixd answered {answer.status_code}')
-    if not (held.get('rootus') or held.get('role') == TRIXD_ADMIN_ROLE):
-        raise NotAnAdmin(f"This needs {TRIXD_ADMIN_ROLE}; {held.get('principal')} holds {held.get('role')}")
+    return trixd_client.gate(request, TABLE_CAP)
 
 
 @app.route('/login', methods=['GET', 'POST'])
@@ -131,6 +108,48 @@ def trixd_refused(refusal):
     trixd turned the sign-in down: the person sees why, never an HTTP 500.
     """
     return trixd_client.refused(request, TABLE_CAP, refusal)
+
+
+@app.errorhandler(trixd_client.Declined)
+def trixd_declined(declined):
+    """
+    trixd, or Luna behind it, refused a change: the page shows its words, as HTML.
+    """
+    return jsonify({"message": str(escape(str(declined)))}), declined.status
+
+
+def trixd_call(method: str, path: str, limit: int, body=None) -> requests.Response:
+    """
+    One call to trixd, path under /api/v1, with the app's own time limit: a save or an
+    apply waits for slurmlint, Luna and scontrol, which outlast the client's.
+    """
+    trixd = trixd_client.Trixd()
+    try:
+        return trixd.session.request(method, f'{trixd.base}/{path}', json=body,
+                                     headers={'x-access-tokens': trixd.token()},
+                                     timeout=limit, verify=trixd.verify)
+    except requests.exceptions.RequestException as error:
+        raise trixd_client.Unanswered(f'trixd did not answer: {error}') from error
+
+
+def trixd_said(answer: requests.Response) -> str:
+    """
+    trixd's own words for an error, whatever content type it sends them with.
+    """
+    try:
+        return answer.json()['message']
+    except (ValueError, KeyError, TypeError):
+        return answer.text
+
+
+def trixd_wrote(path: str, body: dict) -> dict:
+    """
+    What trixd answers a change with; its refusal is raised with its words and status.
+    """
+    answer = trixd_call('POST', path, CONFIGS['APP']['TRIXD_WRITE_TIMEOUT'], body)
+    if answer.status_code >= 400:
+        raise trixd_client.Declined(trixd_said(answer), answer.status_code)
+    return answer.json()
 
 # add a wrapper to all the routes to catch errors
 @app.errorhandler(Exception)
@@ -323,7 +342,7 @@ def save_tmp_files(configuration):
         init_tmp_files(tmp_configs)
         save_configuration(configuration=configuration,
                            slurm_files=tmp_configs,
-                           backup=False, manager=MANAGER_NAME)
+                           manager=MANAGER_NAME)
 
         config_block = ConfigFile.read(tmp_configs['nodes'])
         nodes_preview_lines = config_block.dump()
@@ -345,38 +364,29 @@ def remove_tmp_files(slurm_files):
             if os.path.exists(slurm_files[slurm_file]):
                os.remove(slurm_files[slurm_file])
 
-def set_manager(OOD=False, slurm_files=SLURM_FILES):    
-    new_manager = f"# {MANAGER_NAME} "
-    old_manager = f"# {MANAGER_NAME_OOD} "
-    if OOD:
-        new_manager = f"# {MANAGER_NAME_OOD} "
-        old_manager = f"# {MANAGER_NAME} "
-    #sys.stdout.write(f"MGR: {new_manager}\n")
-
-    for slurm_file in ['nodes','partitions','gres']:
-        lines = []
-        with open(slurm_files[slurm_file]) as file:
-            for line in file:
-                #sys.stdout.write(f"IN: {line}")
-                line = re.sub(r""+old_manager, new_manager, line)
-                #sys.stdout.write(f"OUT: {line}\n")
-                lines.append(line)
-        if lines:
-            with open(slurm_files[slurm_file], "w") as file:
-                for line in lines:
-                    file.write(line)
+def slurm_texts(configuration, manager):
+    """
+    The three files as a save of this configuration writes them, rendered into a private
+    copy: trixd writes the Slurm files and their backups, the tile never does.
+    """
+    with tempfile.TemporaryDirectory() as private:
+        copies = {}
+        for name in ['nodes', 'partitions', 'gres']:
+            copies[name] = os.path.join(private, os.path.basename(SLURM_FILES[name]))
+            shutil.copyfile(SLURM_FILES[name], copies[name])
+        if not save_configuration(configuration=configuration, slurm_files=copies, manager=manager):
+            raise Exception("Problem encountered during saving configuration. Please verify with ood logs.")
+        texts = {}
+        for name, path in copies.items():
+            with open(path, encoding="utf-8") as file:
+                texts[name] = file.read()
+    return texts
 
 
-def save_configuration(configuration, slurm_files=SLURM_FILES, backup=True, manager=MANAGER_NAME):
+def save_configuration(configuration, slurm_files=SLURM_FILES, manager=MANAGER_NAME):
     """
     Save the configuration files to the default path.
     """
-    if backup:
-        for name, backup_file in SLURM_BACKUP_FILES.items():
-            if name in slurm_files.keys():
-                if slurm_files[name] != backup_file:
-                    shutil.copyfile(slurm_files[name], backup_file)
-
     # Auto-derive Gres= on each node from its assigned GRES presets,
     # merging in any presets inherited from partitions that contain the node.
     preset_map = {p['name']: p.get('properties', {})
@@ -440,7 +450,7 @@ def save_configuration(configuration, slurm_files=SLURM_FILES, backup=True, mana
     #
     # Re-write the gres TrinityX block after Generate() — SlurmGres() overwrites it
     # because the slurm-gres.j2 template does not know about GRESPresetName= keys.
-    save_gres_configuration(configuration, slurm_files, defaults_only=False)
+    save_gres_configuration(configuration, slurm_files, defaults_only=False, manager=manager)
     #
     if status:
         return True
@@ -742,7 +752,8 @@ def render_raw_gres_defaults(configuration):
     return raw_block
 
 
-def save_gres_configuration(configuration, slurm_files=SLURM_FILES, defaults_only=False):
+def save_gres_configuration(configuration, slurm_files=SLURM_FILES, defaults_only=False,
+                            manager=MANAGER_NAME):
     """
     Write the gres.conf Defaults block (preset definitions + assignments)
     and optionally the TrinityX managed block (running NodeName= lines).
@@ -822,8 +833,8 @@ def save_gres_configuration(configuration, slurm_files=SLURM_FILES, defaults_onl
 
     # Re-read after defaults write so we update the right block
     gres_config_file = ConfigFile.read(gres_file)
-    if gres_config_file.ismanaged(MANAGER_NAME):
-        gres_config_file.set_managed_block(MANAGER_NAME, running_block)
+    if gres_config_file.ismanaged(manager):
+        gres_config_file.set_managed_block(manager, running_block)
         gres_config_file.write(gres_file)
 
 
@@ -838,21 +849,27 @@ def index_route():
     trixd = trixd_client.Trixd()
     # a refused sign-in shows at once, as the password prompt or trixd's message
     trixd.token()
+    # a save, a restore and a switch send back the files' stamp as this page loaded them
+    answer = trixd.call('GET', 'slurm/files')
+    loaded = answer.json() if answer.status_code < 400 else {"why": [trixd_said(answer)]}
     return trixd_client.show_source(render_template(
         "pages/index.html",
         messages=[message] if message else [],
+        why=loaded.get("why") or [],
+        slurm_loaded={"stamp": loaded.get("stamp") or {}, "rules": loaded.get("rules") or ""},
     ), trixd.source)
 
 
-@app.route("/set_manager")
+@app.route("/set_manager", methods=["POST"])
 def set_manager_route():
-    """Set the manager of the managed block."""
-    who = request.args.get("manager")
-    OOD = False
-    if who == "OOD":
-        OOD = True
-    set_manager(OOD=OOD,slurm_files=SLURM_FILES)
-    return redirect(url_for("index_route"))
+    """
+    Hand the nodes and partitions over to this tile or back to Luna: trixd renames the
+    managed block in the three files.
+    """
+    asked = request.json
+    to = "configurator" if asked.get("manager") == "OOD" else "luna"
+    handed = trixd_wrote("slurm/files/actions/handover", {"to": to, "stamp": asked.get("stamp")})
+    return jsonify({"stamp": handed.get("stamp")})
 
 
 @app.route("/get_manager")
@@ -899,21 +916,13 @@ def whois_manager_route():
 # Actions
 @app.route("/json/configuration/hw_presets", methods=["GET"])
 def get_hw_presets_route():
-    load_from_backup = request.args.get("load_from_backup")
-    slurm_files = SLURM_FILES
-    if load_from_backup:
-        slurm_files = SLURM_BACKUP_FILES
-    configuration = load_configuration(slurm_files=slurm_files)
+    configuration = load_configuration(slurm_files=SLURM_FILES)
     return jsonify(configuration["hw_presets"])
 
 
 @app.route("/json/configuration/gres_presets", methods=["GET"])
 def get_gres_presets_route():
-    load_from_backup = request.args.get("load_from_backup")
-    slurm_files = SLURM_FILES
-    if load_from_backup:
-        slurm_files = SLURM_BACKUP_FILES
-    configuration = load_configuration(slurm_files=slurm_files)
+    configuration = load_configuration(slurm_files=SLURM_FILES)
     return jsonify(configuration["gres_presets"])
 
 
@@ -931,11 +940,7 @@ def get_gres_presets_route():
 
 @app.route("/json/configuration/nodes", methods=["GET"])
 def get_nodes_route():
-    load_from_backup = request.args.get("load_from_backup")
-    slurm_files = SLURM_FILES
-    if load_from_backup:
-        slurm_files = SLURM_BACKUP_FILES
-    configuration = load_configuration(slurm_files=slurm_files)
+    configuration = load_configuration(slurm_files=SLURM_FILES)
     nodes = configuration["nodes"]
 
     for node in nodes:
@@ -965,11 +970,7 @@ def get_nodes_route():
 
 @app.route("/json/configuration/partitions", methods=["GET"])
 def get_partitions_route():
-    load_from_backup = request.args.get("load_from_backup")
-    slurm_files = SLURM_FILES
-    if load_from_backup:
-        slurm_files = SLURM_BACKUP_FILES
-    configuration = load_configuration(slurm_files=slurm_files)
+    configuration = load_configuration(slurm_files=SLURM_FILES)
     partitions = configuration["partitions"]
     return jsonify(partitions)
     
@@ -985,19 +986,45 @@ def set_configuration_route():
         manager = MANAGER_NAME
     elif check_managed_block(file, MANAGER_NAME_OOD):
         manager = MANAGER_NAME_OOD
-    status = save_configuration(configuration=configuration,
-                                slurm_files=SLURM_FILES,
-                                backup=True, manager=manager)
-    message = f"Configuration saved successfully, restart the slurmctld service to apply the changes."
-    if not status:
-        message = f"Problem encountered during saving configuration. Please verify with ood logs."
-    output = {
-        "redirect": url_for(
-            "index_route",
-            message=message,
-        )
-    }
-    return jsonify(output)
+    texts = slurm_texts(configuration, manager)
+    stamp = raw_configuration.get("stamp")
+    return write_and_apply("save", {"mode": "save", "stamp": stamp, "texts": texts},
+                           {"texts": texts, "stamp": stamp, "rules": raw_configuration.get("rules")},
+                           "Configuration saved and applied.")
+
+
+@app.route("/json/configuration/restore", methods=["POST"])
+def restore_configuration_route():
+    """Write the backups back through trixd, then apply them."""
+    asked = request.json
+    return write_and_apply("restore", {"mode": "restore", "stamp": asked.get("stamp")},
+                           {"stamp": asked.get("stamp"), "rules": asked.get("rules")},
+                           "Configuration backup restored and applied.")
+
+
+def write_and_apply(verb: str, previewed: dict, body: dict, done: str):
+    """
+    trixd's preview, then the save or restore with the State changes it named, then apply.
+    Once the files are written, a refused apply is answered as saved, with the new stamp.
+    """
+    preview = trixd_wrote("slurm/files/actions/preview", previewed)
+    if preview.get("refused"):
+        raise trixd_client.Declined(preview["refused"], 409)
+    states = preview.get("states") or []
+    wrote = trixd_wrote(f"slurm/files/actions/{verb}", {**body, "judged": states})
+    try:
+        answer = trixd_call("POST", "slurm/files/actions/apply", CONFIGS['APP']['TRIXD_WRITE_TIMEOUT'])
+        unapplied = None if answer.status_code < 400 else (
+            f"but slurmctld has not read them: {trixd_said(answer)}", answer.status_code)
+    except trixd_client.Unanswered as error:
+        unapplied = (f"but whether slurmctld has read them is not known: {error}", error.status)
+    if unapplied:
+        said, status = unapplied
+        return jsonify({"message": str(escape(f"The Slurm files are written, {said}")),
+                        "saved": True, "stamp": wrote.get("stamp")}), status
+    if states:
+        done += f" Nodes whose State changed: {', '.join(states)}."
+    return jsonify({"redirect": url_for("index_route", message=done)})
 
 
 """

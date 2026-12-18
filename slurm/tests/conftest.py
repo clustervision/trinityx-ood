@@ -8,6 +8,7 @@ trinityx_config_slurm     — real package (installed from GitLab repo)
 slurmlint                 — stubbed (not available; lint always passes)
 base.config               — stubbed (avoids /trinity/local/… ini file)
 helpers                   — stubbed (avoids a live trixd call)
+trixd                     — stood in for at requests.Session.request (the `trixd` fixture)
 
 If either trinityx package is missing the suite will still run using
 lightweight fallback stubs so CI without the GitLab packages stays green.
@@ -19,9 +20,12 @@ Install the real packages once with:
 
 import sys
 import os
+import json
 import types
 import tempfile
 import pytest
+import requests
+import toml
 
 # ── Make the slurm/ directory importable ─────────────────────────────────
 SLURM_DIR = os.path.join(os.path.dirname(__file__), '..')
@@ -220,7 +224,8 @@ def _install_base_config_stub(tmp_dir):
         'Boards','SocketsPerBoard','CoresPerSocket','ThreadsPerCore',
         'RealMemory','TmpDisk','CpuBind','Gres','State'
     ]
-    _bcfg.get_configs            = lambda: {'APP': {}, 'ENV': {}}
+    _bcfg.get_configs            = lambda: {'APP': toml.load(os.path.join(SLURM_DIR, 'base', 'settings', 'app.toml')),
+                                            'ENV': {}}
     _bcfg.get_slurm_files        = lambda: {k: files[k] for k in ('nodes','partitions','gres')}
     _bcfg.get_slurm_backup_files = lambda: {k: files[k+'_bkp'] for k in ('nodes','partitions','gres')}
 
@@ -261,11 +266,56 @@ def slurm_app(slurm_files):
         yield _mod
 
 
+class TrixdStandIn:
+    """
+    trixd as the tests need it: an answer per path under /api/v1, a status and a body or
+    an exception to raise, and every call kept as (method, path, body).
+    """
+    STAMP = {'nodes': 'a' * 64, 'partitions': 'b' * 64, 'gres': 'c' * 64}
+    NEW_STAMP = {'nodes': 'd' * 64, 'partitions': 'e' * 64, 'gres': 'f' * 64}
+    RULES = '0' * 64
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.asked = []
+        self.answers = {
+            'slurm/files': (200, {'why': [], 'granted': '', 'stamp': self.STAMP, 'rules': self.RULES}),
+            'slurm/files/actions/preview': (200, {'states': [], 'refused': ''}),
+            'slurm/files/actions/save': (200, {'stamp': self.NEW_STAMP}),
+            'slurm/files/actions/restore': (200, {'stamp': self.NEW_STAMP}),
+            'slurm/files/actions/apply': (200, {}),
+            'slurm/files/actions/handover': (200, {'owner': 'configurator', 'stamp': self.NEW_STAMP}),
+        }
+
+    def __call__(self, method, url, **kwargs):
+        path = url.split('/api/v1/', 1)[1]
+        self.asked.append((method, path, kwargs.get('json')))
+        answer = self.answers[path]
+        if isinstance(answer, Exception):
+            raise answer
+        response = requests.Response()
+        response.status_code, response._content = answer[0], json.dumps(answer[1]).encode()
+        response.headers['Content-Type'] = 'application/json'
+        return response
+
+
+TRIXD = TrixdStandIn()
+
+
+@pytest.fixture(autouse=True)
+def trixd():
+    """The stand-in for trixd, its answers as set up and nothing asked yet."""
+    TRIXD.reset()
+    return TRIXD
+
+
 @pytest.fixture(scope='session')
 def client(slurm_app):
     """
-    Flask test client — before_request checks cleared, and the page's trixd sign-in stood
-    in for, so no test reaches a trixd running where the tests run.
+    Flask test client — before_request checks cleared, and the page's trixd sign-in and
+    trixd itself stood in for, so no test reaches a trixd running where the tests run.
     """
     import unittest.mock as mock
     slurm_app.app.config['TESTING'] = True
@@ -273,5 +323,6 @@ def client(slurm_app):
     trixd = slurm_app.trixd_client
     with mock.patch.object(trixd, 'choose', lambda where: trixd.PEERCRED), \
          mock.patch.object(trixd.Trixd, 'token', lambda self, fresh=False: 'a token'), \
+         mock.patch.object(requests.Session, 'request', TRIXD), \
          slurm_app.app.test_client() as c:
         yield c

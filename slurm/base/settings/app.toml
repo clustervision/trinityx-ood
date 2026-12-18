@@ -1,1 +1,4 @@
 APP_NAME = "Slurm"
+# Seconds the app waits for each of trixd's preview, save, restore, apply and handover:
+# trixd itself waits up to 55 for scontrol on an apply.
+TRIXD_WRITE_TIMEOUT = 60
