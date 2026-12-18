@@ -1,4 +1,6 @@
 APP_NAME = "Infiniband"
-PROMETHEUS_ENDPOINT = "https://localhost:9090"
-IBNETDISCOVER_CMD = "ibnetdiscover"
-IBNETDISCOVER_TIMEOUT = 60
+# Seconds the app waits for trixd's fabric reads: the first scan after trixd starts is
+# waited for, its own scan timeout, 60 by default, and 40 for the node names.
+TRIXD_FABRIC_TIMEOUT = 100
+# Seconds the app waits for a drain, a resume, a power action or the Slurm node states.
+TRIXD_ACTION_TIMEOUT = 60

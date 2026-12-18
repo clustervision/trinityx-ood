@@ -30,11 +30,8 @@ __status__ = "Development"
 
 import os
 import toml
-from base.ini import Ini
-from base.token import Token
 
 
-LUNA_CONFIG_PATH = "/trinity/local/ondemand/3.1/config/luna.ini"
 INFINIBAND_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "settings", "app.toml")
 
 def get_app_configs():
@@ -42,13 +39,6 @@ def get_app_configs():
     This method will read the configuration file and return the settings.
     """
     config = toml.load(INFINIBAND_CONFIG_PATH)
-    return config
-
-def get_luna_configs():
-    """
-    This method will read the configuration file and return the settings.
-    """
-    config = Ini.read_ini(LUNA_CONFIG_PATH)
     return config
 
 def get_env_configs():
@@ -63,39 +53,7 @@ def get_configs():
     This method will read the configuration file and return the settings.
     """
     configs = {
-        "LUNA": get_luna_configs(),
         "APP": get_app_configs(),
         "ENV": get_env_configs()
     }
     return configs
-
-def get_token():
-    """
-
-    This method will fetch a valid token for further use.
-
-    """
-    config = get_luna_configs()
-
-    token = Token.get_token(
-        config['USERNAME'],
-        config['PASSWORD'],
-        config['PROTOCOL'],
-        config['ENDPOINT'],
-        config['VERIFY_CERTIFICATE']
-    )    
-    return token
-
-def get_luna_endpoint():
-    """
-    This method will return the luna endpoint.
-    """
-    config = Ini.read_ini(LUNA_CONFIG_PATH)
-    return f"{config['PROTOCOL']}://{config['ENDPOINT']}"
-
-def get_verify_certificate():
-    """
-    This method will return the verify certificate.
-    """
-    config = Ini.read_ini(LUNA_CONFIG_PATH)
-    return config['VERIFY_CERTIFICATE']

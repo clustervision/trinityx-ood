@@ -36,16 +36,20 @@ if os.path.exists(home_dir) and os.access(home_dir, os.R_OK | os.W_OK):
 else:
     HOME_ERROR = f"The home directory '{home_dir}' does not exist or lacks read/write permissions."
 
-INI_FILE    = '/trinity/local/ondemand/3.1/config/luna.ini'
 LICENSE     = '/trinity/local/ondemand/3.1/LICENSE.txt'
 LOG_DIR     = '/var/log/luna'
 LOG_FILE    = '/var/log/luna/luna2-web.log'
 EDITOR_KEYS = ['options', 'content', 'comment', 'prescript', 'partscript', 'postscript']
 
-TEMPERATURE_URL = "https://localhost:9090/api/v1/query?query=max+by+(hostname%2C+luna_group)+(ipmi_temperature_celsius{+name%3D~%22[cC][pP][uU].*[tT][eE][mM][pP].*%22+})"
-SYSTEM_LOAD_URL = "https://localhost:9090/api/v1/query?query=avg+by+(hostname%2C+luna_group)+(node_load5)"
-POWER_URL       = "https://localhost:9090/api/v1/query?query=avg+by+(hostname%2C+luna_group)+(ipmi_dcmi_power_consumption_watts)"
-GPU_TEMP_URL    = "https://localhost:9090/api/v1/query?query=avg+by+(hostname%2C+luna_group)+(nvidia_smi_temperature_gpu)"
+# trixd: the person's own login and the OnDemand account. Where trixd answers is read from
+# these files; with neither readable, the defaults below name trixd on this controller.
+TRIXD_PERSON_INI = '~/.trixd/trixd.ini'
+TRIXD_PERSON_TOKEN = '~/.trixd/token'
+TRIXD_CONFIG_INI = '/trinity/local/ondemand/3.1/config/trixd.ini'
+TRIXD_DEFAULT_SOCKET = '/run/trixd/peercred.sock'
+TRIXD_DEFAULT_ENDPOINT = 'localhost:7071'
+TRIXD_DEFAULT_PROTOCOL = 'http'
+TRIXD_TIMEOUT = 10
 
 
 def filter_columns(table=None):
@@ -78,10 +82,6 @@ def sortby(table=None):
     response = list(static[table])
     return response
 
-# Commands for Slurm List, and Drains:
-SLURM_VERSION = "scontrol --version"
-SLURM_INFO = "scontrol show node --json"  # slurm >= 23.11.x
-SLURM_DRAIN = 'sudo /usr/bin/scontrol update NodeName={} State=DRAIN Reason="IB Analyzer drained node"'
-SLURM_RESUME = 'sudo /usr/bin/scontrol update NodeName={} State=RESUME'
-# SLURM_DRAIN = 'sudo /usr/bin/scontrol update NodeName=node[001-004],node[002-003],node004 State=DRAIN Reason="IB Analyzer drained node"'
+# The reason a drain from this page gives Slurm; a node drained for another is left alone.
+DRAIN_REASON = "IB Analyzer drained node"
 

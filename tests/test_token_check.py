@@ -7,17 +7,14 @@ expiry or cannot be read. A 401 from Luna on a call is one login and one resend.
 """
 
 import ast
-import json
 import logging
 import os
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import jwt
 import pytest
 
-from conftest import LUNA_TILES, REST_COPIES, ROOT, load
+from conftest import REST_COPIES, ROOT, load
 
 INI = ('[API]\n'
        'USERNAME = admin\n'
@@ -105,110 +102,6 @@ def test_a_key_still_in_luna_ini_is_not_read(rest):
     rest.get_ini_info()
     assert rest.errors == []
     assert not getattr(rest, 'secret_key', None)
-
-
-# ── the apps that read luna.ini through a reader of their own ────────────
-
-INI_READERS = ['infiniband']
-
-
-@pytest.fixture(params=INI_READERS)
-def read_ini(request):
-    ini, = load(request.param, 'base.ini')
-    return ini.Ini.read_ini
-
-
-def test_an_apps_own_reader_takes_a_luna_ini_without_the_key(read_ini, tmp_path, capsys):
-    path = tmp_path / 'luna.ini'
-    path.write_text(INI.replace('SECRET_KEY = a key the tile has no use for\n', ''), encoding='utf-8')
-    try:
-        read = read_ini(str(path))
-    except (Exception, SystemExit):
-        read = None
-    assert read and read['ENDPOINT'] == '10.0.0.1:7050', capsys.readouterr().err
-
-
-# ── Luna answers 401 on a call: one login, one resend ───────────────────
-
-class Luna(BaseHTTPRequestHandler):
-    """Luna as far as a refused token goes: a login hands out 'fresh', and every call is listed."""
-    calls = []
-    accept = {'fresh'}
-    logins = True
-
-    def _say(self, status, body):
-        body = json.dumps(body).encode()
-        self.send_response(status)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_POST(self):
-        self.rfile.read(int(self.headers.get('Content-Length') or 0))
-        Luna.calls.append(('POST', None))
-        if not Luna.logins:
-            return self._say(401, {'message': 'Invalid credentials for user admin'})
-        return self._say(201, {'token': 'fresh'})
-
-    def do_GET(self):
-        token = self.headers.get('x-access-tokens')
-        Luna.calls.append(('GET', token))
-        if token in Luna.accept:
-            return self._say(200, {'config': {'node': {}}})
-        return self._say(401, {'message': 'Token is invalid'})
-
-    def log_message(self, *args):
-        pass
-
-
-@pytest.fixture(scope='module')
-def luna():
-    httpd = HTTPServer(('127.0.0.1', 0), Luna)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield f'127.0.0.1:{httpd.server_port}'
-    httpd.shutdown()
-    httpd.server_close()
-
-
-# the Luna tiles resend through credentials.py, see test_luna_credentials.py
-@pytest.fixture(params=[tile for tile in REST_COPIES if tile not in LUNA_TILES])
-def refused(request, tmp_path, monkeypatch, luna):
-    """A tile's own Rest at a Luna that refuses the unexpired token in the tile's cache."""
-    home, ini_file = tmp_path / 'home', tmp_path / 'luna.ini'
-    home.mkdir()
-    monkeypatch.setenv('HOME', str(home))
-    rest_module, = load(request.param, 'rest')
-    monkeypatch.setattr(rest_module, 'INI_FILE', str(ini_file))
-    ini_file.write_text('[API]\nUSERNAME = admin\nPASSWORD = secret\nSECRET_KEY = a key the tile has no use for\n'
-                        f'PROTOCOL = http\nENDPOINT = {luna}\nVERIFY_CERTIFICATE = no\n', encoding='utf-8')
-    handler = rest_module.Rest()
-    handler.holder, handler.home = rest_module, home
-    handler.stale = _cache(handler, _signed({'id': 1, 'exp': int(time.time()) + 3600}))
-    Luna.calls, Luna.accept, Luna.logins = [], {'fresh'}, True
-    return handler
-
-
-def test_a_token_luna_refuses_is_replaced_by_one_login_and_the_call_resent(refused):
-    answer = refused.get_raw('config/node')
-    assert Luna.calls == [('GET', refused.stale), ('POST', None), ('GET', 'fresh')]
-    assert answer.status_code == 200
-    # the new token is held in memory: no file is written for the OnDemand account
-    assert refused.holder._ondemand_token == 'fresh' and os.listdir(refused.home) == []
-
-
-def test_a_token_luna_refuses_again_is_not_sent_a_third_time(refused):
-    Luna.accept = set()
-    answer = refused.get_raw('config/node')
-    assert Luna.calls == [('GET', refused.stale), ('POST', None), ('GET', 'fresh')]
-    assert answer.status_code == 401
-
-
-def test_when_the_login_is_refused_too_lunas_401_stands(refused):
-    Luna.logins = False
-    answer = refused.get_raw('config/node')
-    assert Luna.calls == [('GET', refused.stale), ('POST', None)]
-    assert answer.status_code == 401
 
 
 # ── the resend rides on every call that sends Luna a token ──────────────
