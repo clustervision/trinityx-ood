@@ -37,5 +37,3 @@ TRIXD_DEFAULT_SOCKET = '/run/trixd/peercred.sock'
 TRIXD_DEFAULT_ENDPOINT = 'localhost:7071'
 TRIXD_DEFAULT_PROTOCOL = 'http'
 TRIXD_TIMEOUT = 10
-# The role that administers trixd; the ini account passes whatever its role.
-TRIXD_ADMIN_ROLE = 'manager'

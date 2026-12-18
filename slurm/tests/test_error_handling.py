@@ -35,8 +35,8 @@ class Whoami:
     """trixd's answer to who the signed-in person is."""
     status_code = 200
 
-    def __init__(self, role: str, rootus: bool = False):
-        self.held = {'principal': 'carol', 'role': role, 'rootus': rootus}
+    def __init__(self, role: str):
+        self.held = {'principal': 'carol', 'role': role}
 
     def json(self) -> dict:
         return self.held
@@ -62,44 +62,12 @@ def _gate(slurm_app, path='/json/configuration/save', method='POST'):
             return slurm_app.trixd_refused(refusal)
 
 
-def test_before_request_passes_a_trixd_manager(slurm_app, monkeypatch):
-    asked = _signed_in(slurm_app, monkeypatch, Whoami('manager'))
-    assert _gate(slurm_app) is None
-    assert asked == [('GET', 'auth/whoami')]
-
-
-def test_before_request_passes_the_ondemand_account_whatever_its_role(slurm_app, monkeypatch):
-    _signed_in(slurm_app, monkeypatch, Whoami('none', rootus=True), slurm_app.trixd_client.CONFIG)
-    assert _gate(slurm_app) is None
-
-
-@pytest.mark.parametrize('role', ['none', 'reader', 'operator'])
-def test_before_request_keeps_the_tile_for_those_who_administer_trixd(slurm_app, monkeypatch, role):
-    # TRIX-2393: signing in is not enough, on the page and on every call of the page
-    _signed_in(slurm_app, monkeypatch, Whoami(role))
+@pytest.mark.parametrize('role', ['none', 'reader', 'operator', 'manager'])
+def test_before_request_leaves_who_may_change_what_to_trixd(slurm_app, monkeypatch, role):
+    # TRIX-2539: the tile opens for whoever is signed in; trixd and Luna refuse the changes
+    asked = _signed_in(slurm_app, monkeypatch, Whoami(role))
     for path, method in (('/', 'GET'), ('/json/configuration/save', 'POST')):
-        refused = _gate(slurm_app, path, method)
-        assert refused is not None, f'{role} got {path}'
-        response, status = refused
-        assert status == 403
-        assert response.get_json()['message'].startswith(f'This needs manager; carol holds {role}. Tried: ')
-
-
-def test_before_request_does_not_pass_when_trixd_does_not_say_who(slurm_app, monkeypatch):
-    class Lost:
-        status_code = 500
-
-        def json(self):
-            raise ValueError('not JSON')
-    _signed_in(slurm_app, monkeypatch, Lost())
-    refused = _gate(slurm_app)
-    assert refused is not None
-    assert (refused[1], refused[0].get_json()['message'].split('.')[0]) == (403, 'trixd answered 500')
-
-
-def test_the_login_prompt_is_not_asked_who_it_is(slurm_app, monkeypatch):
-    asked = _signed_in(slurm_app, monkeypatch, Whoami('none'))
-    assert _gate(slurm_app, '/login', 'GET') is None
+        assert _gate(slurm_app, path, method) is None, f'{role} got no {path}'
     assert asked == []
 
 

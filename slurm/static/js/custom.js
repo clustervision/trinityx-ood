@@ -182,12 +182,16 @@ function SetManager(OOD) {
     }
     $.ajax({
 	async: false,
-        type: "GET",
-        url: `${baseUrl}/set_manager?manager=${manager}`,
+        type: "POST",
+        url: `${baseUrl}/set_manager`,
+        data: JSON.stringify({manager: manager, stamp: slurmLoaded.stamp}),
         contentType: "application/json; charset=utf-8",
-//        success: function(data){
-//            manager = data.config.manager
-//        },
+        dataType: "json",
+        success: function(data){
+            // trixd rewrote the files and, handed to Luna, rendered its own nodes into them:
+            // the tables and the stamp this page holds are read again
+            window.location.reload();
+        },
         error: function(data) {
             console.log(data);
             displayAlert("danger", `Failed to set manager to ${manager}: <br>${data.responseJSON.message}`);
@@ -622,11 +626,11 @@ function testConfiguration(){
     });
 }
 
-function _saveConfigurationAction(configuration) {
+function _writeConfigurationAction(route, body, failure) {
     $.ajax({
         type: "POST",
-        url: `${baseUrl}/json/configuration/save`,
-        data: JSON.stringify(configuration),
+        url: `${baseUrl}/json/configuration/${route}`,
+        data: JSON.stringify(Object.assign({stamp: slurmLoaded.stamp, rules: slurmLoaded.rules}, body)),
         contentType: "application/json; charset=utf-8",
         dataType: "json",
         success: function(data){
@@ -634,7 +638,13 @@ function _saveConfigurationAction(configuration) {
         },
         error: function(data) {
             console.log(data);
-            displayAlert("danger", `Failed to save configuration: <br>${data.responseJSON.message}`);
+            if (data.responseJSON && data.responseJSON.saved) {
+                // written but not applied: a next save carries the files' new stamp
+                slurmLoaded.stamp = data.responseJSON.stamp;
+                displayAlert("warning", data.responseJSON.message);
+            } else {
+                displayAlert("danger", `${failure}: <br>${data.responseJSON.message}`);
+            }
         }
     });
 }
@@ -651,23 +661,12 @@ function saveConfiguration(){
     var configuration = _getConfiguration();
     displayConfirmationModal(
         "Save Configuration", 
-        "Are you sure you want to save the current configuration?", 
+        "Are you sure you want to save the current configuration? It is applied at once.", 
         "", 
-        () => {_saveConfigurationAction(configuration)}, 
+        () => {_writeConfigurationAction("save", configuration, "Failed to save configuration")}, 
         "Save");
 }
 
-function _loadConfigurationBackupAction() {
-    var nodesBackupUrl      = `${baseUrl}/json/configuration/nodes?load_from_backup=true`;
-    var partitionsBackupUrl = `${baseUrl}/json/configuration/partitions?load_from_backup=true`;
-    var hwPresetsBackupUrl  = `${baseUrl}/json/configuration/hw_presets?load_from_backup=true`;
-    var gresPresetsBackupUrl = `${baseUrl}/json/configuration/gres_presets?load_from_backup=true`;
-
-    tables.nodes.setData(nodesBackupUrl);
-    tables.partitions.setData(partitionsBackupUrl);
-    tables.hw_presets.setData(hwPresetsBackupUrl);
-    tables.gres_presets.setData(gresPresetsBackupUrl);
-}
 function loadConfigurationBackup(){
     $.ajax({
         type: "POST",
@@ -675,11 +674,11 @@ function loadConfigurationBackup(){
         contentType: "application/json; charset=utf-8",
         success: function(previewHTML){
             displayConfirmationModal(
-                "Load Configuration Backup", 
+                "Restore Configuration Backup", 
                 previewHTML, 
-                "Are you sure you want to load the configuration backup?",
-                _loadConfigurationBackupAction,
-                "Load");
+                "Are you sure you want to restore the configuration backup? It is written to the Slurm files and applied at once.",
+                () => {_writeConfigurationAction("restore", {}, "Failed to restore the configuration backup")},
+                "Restore");
         },
         error: function(data) {
             console.log(data);
