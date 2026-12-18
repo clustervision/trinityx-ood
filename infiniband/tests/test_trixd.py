@@ -1,31 +1,23 @@
 """
 test_trixd.py — TRIX-2541
 
-The page reaches the fabric, Slurm and Luna through trixd whenever trixd can be reached, and
-works as it did before trixd only where it cannot. A refusal from trixd is shown, never
-routed around; only a trixd without the fabric plugin sends the topology back to the local
-scan.
+The page reaches the fabric, Slurm and Luna through trixd only. A refusal from trixd is
+shown, never routed around, and where trixd does not answer the page says so.
 """
 
 import json
-import socket
 
 import pytest
 import requests
 
-import app
 import trixd_client
 
-from .test_fabric_errors import SWITCH_AND_HOST
-
-# the reach probe as shipped, before a fixture stands in for it; None on a build without one
-REACH = getattr(app, 'trixd_answers', None)
 NOWHERE = {'endpoint': 'localhost:7071', 'protocol': 'http', 'verify': False,
            'socket': '/run/trixd/peercred.sock', 'file': None}
 BASE = 'http://localhost:7071/api/v1'
 
 SWITCH, HCA = '0000000000000001', '0000000000000002'
-# the fabric of test_fabric_errors.SWITCH_AND_HOST, as trixd's fabric plugin answers it
+# one switch and one host, as trixd's fabric plugin answers them
 TOPOLOGY = {
     'why': [], 'scanned_at': '2026-12-16T14:02:11Z', 'age': 12, 'refreshing': False, 'unmapped': 0,
     'devices': [{'guid': SWITCH, 'type': 'switch', 'description': 'switch01', 'node': '', 'ports': 36},
@@ -41,8 +33,14 @@ PORTS = {
               {'guid': SWITCH, 'port': 1, 'node': '', 'state': 'up', 'width': '4x', 'speed': 'HDR',
                'peer': {'guid': HCA, 'port': 1}, 'counters': []}],
 }
-# the same counters as the app reads them from Prometheus itself
-PROMETHEUS = {HCA: {'1': {'symbol_error_total': '14', 'delta_1h_symbol_error_total': '3'}}}
+# that fabric as the page draws it
+GRAPH = {
+    'nodes': [{'uid': SWITCH, 'name': 'switch01', 'n_ports': '36', 'type': 'S'},
+              {'uid': HCA, 'name': 'node001 HCA-1', 'n_ports': '1', 'type': 'H'}],
+    'links': [{'source_uid': HCA, 'source_port_id': '1', 'target_uid': SWITCH, 'target_port_id': '1', 'type': 'HS',
+               'errors': [['warning', f'switch01 {HCA}', 'symbol_error_total', '14'],
+                          ['danger', f'switch01 {HCA}', 'delta_1h_symbol_error_total', '3']]}],
+}
 NO_INFINIBAND = 'No InfiniBand hardware was found on this controller.'
 STATES = [{'name': 'node001', 'state': ['IDLE'], 'reason': ''},
           {'name': 'node002', 'state': ['IDLE', 'DRAIN'], 'reason': '[admin] IB Analyzer drained node'},
@@ -61,20 +59,6 @@ class Answer:
         return self.body
 
 
-def refuse(*args, **kwargs):
-    raise AssertionError("today's mechanism ran although trixd answers")
-
-
-class Untouched:
-    """Today's mechanism, which no call may reach while trixd answers."""
-
-    def __init__(self, *args, **kwargs):
-        pass
-
-    def __getattr__(self, name):
-        raise AssertionError(f'{name} ran although trixd answers')
-
-
 @pytest.fixture
 def source(monkeypatch):
     """trixd within reach and the person signed in through peercred, unless a test says otherwise."""
@@ -86,14 +70,8 @@ def source(monkeypatch):
 
 
 @pytest.fixture
-def here(client, app_module, source, monkeypatch):
-    """The page with trixd within reach, and nothing of today's mechanism to fall back on."""
-    monkeypatch.setattr(app_module, 'trixd_answers', lambda: True, raising=False)
-    monkeypatch.setattr(app_module, 'Helper', Untouched)
-    monkeypatch.setattr(app_module, 'Rest', Untouched)
-    monkeypatch.setattr(app_module, 'fabric_unavailable', refuse)
-    monkeypatch.setattr(app_module.subprocess, 'run', refuse)
-    monkeypatch.setattr(app_module.requests, 'get', refuse)
+def here(client, source):
+    """The page, with the person signed in to trixd."""
     return client
 
 
@@ -124,20 +102,22 @@ def answered(response):
 
 def fabric(topology=TOPOLOGY, ports=PORTS, states=STATES):
     def answers(method, path):
-        return Answer(200, {'fabric/topology': topology, 'fabric/ports': ports,
+        return Answer(200, {'fabric/topology': topology, 'fabric/ports?counted=true': ports,
                             'slurm/nodes/state': states}.get(path, {'names': ['node001']}))
     return answers
 
 
 # ── topology and counters ────────────────────────────────────────────────
 
-def test_with_trixd_here_the_graph_is_trixds_fabric_drawn_as_the_local_scan_draws_it(here, app_module, trixd, settings):
+def test_the_graph_is_trixds_fabric_as_the_page_draws_it(here, trixd, settings):
     trixd(fabric())
-    payload = answered(here.get('/graph'))
-    expected = json.loads(json.dumps(app_module._parse_graph(SWITCH_AND_HOST, PROMETHEUS)))
-    assert {'nodes': payload['nodes'], 'links': payload['links']} == expected
+    answer = here.get('/graph')
+    # only the ports with a counter: the page draws nothing else of them
+    assert [(method, path) for method, path, _ in trixd.calls] == [('GET', 'fabric/topology'),
+                                                                   ('GET', 'fabric/ports?counted=true')]
+    payload = answered(answer)
+    assert {'nodes': payload['nodes'], 'links': payload['links']} == GRAPH
     assert 'notice' not in payload
-    assert [(method, path) for method, path, _ in trixd.calls] == [('GET', 'fabric/topology'), ('GET', 'fabric/ports')]
     # the first scan after trixd starts is waited for: trixd's 60 s and 40 for the node names
     assert set(trixd.timeouts) == {settings['TRIXD_FABRIC_TIMEOUT']}
     assert settings['TRIXD_FABRIC_TIMEOUT'] >= 100
@@ -168,22 +148,30 @@ def test_a_device_trixd_names_starts_with_its_luna_name_and_trixds_caveats_are_s
 
 
 @pytest.mark.parametrize('status', [401, 403, 500, 502, 503])
-def test_a_fabric_refusal_is_shown_with_trixds_words_and_nothing_falls_back(here, trixd, status):
+def test_a_fabric_refusal_is_shown_with_trixds_words(here, trixd, status):
     said = 'ibnetdiscover exited 255; the reason is in the journal'
     trixd(lambda method, path: Answer(status, {'message': said}))
     answer = here.get('/graph')
     assert (answer.status_code, answer.get_json()) == (status, {'message': said})
 
 
-def test_a_trixd_without_the_fabric_plugin_sends_the_topology_alone_to_the_local_scan(here, app_module, trixd, monkeypatch):
-    monkeypatch.setattr(app_module, 'fabric_unavailable', lambda: {'level': 'info', 'message': 'scanned here'})
-    trixd(lambda method, path: Answer(404, {'message': 'Not Found'}) if path.startswith('fabric/')
-          else fabric()(method, path))
-    payload = answered(here.get('/graph'))
-    assert payload['notice']['message'] == 'scanned here'
+def test_a_trixd_without_the_fabric_plugin_gives_an_empty_fabric_and_says_so(here, trixd, caplog):
+    trixd(lambda method, path: Answer(404, {'detail': 'Not Found'}))
+    with caplog.at_level('WARNING'):
+        payload = answered(here.get('/graph'))
+    assert (payload['nodes'], payload['links']) == ([], [])
+    assert payload['notice'] == {'level': 'warning', 'message': (
+        'trixd on this controller has no fabric plugin, so the InfiniBand fabric cannot be shown.')}
     assert [path for _, path, _ in trixd.calls] == ['fabric/topology']
-    assert answered(here.post('/slurm_action/drain', json=['node001']))['status'] is True
-    assert ('POST', 'slurm/nodes/actions/drain') in [(method, path) for method, path, _ in trixd.calls]
+    assert [record.levelname for record in caplog.records] == ['WARNING']
+
+
+def test_where_trixd_does_not_answer_the_page_says_so_and_does_nothing_itself(here, trixd):
+    trixd(lambda method, path: requests.exceptions.ConnectionError('Connection refused'))
+    for route in ('/graph', '/slurm_info'):
+        answer = here.get(route)
+        assert answer.status_code == 503, route
+        assert 'trixd did not answer: Connection refused' in answer.get_json()['message'], route
 
 
 # ── Slurm ────────────────────────────────────────────────────────────────
@@ -216,11 +204,60 @@ def test_several_nodes_are_sent_to_trixd_as_the_list_the_page_sent(here, trixd):
 
 
 @pytest.mark.parametrize('status', [400, 401, 403, 409, 502, 503])
-def test_a_drain_trixd_refuses_is_shown_with_its_words_and_never_run_with_sudo(here, trixd, status):
-    said = 'drain is not permitted: that needs operator; you hold reader'
+def test_a_drain_trixd_refuses_is_shown_with_its_words(here, trixd, status):
+    said = 'drain is not permitted: that needs operator; you hold <none>'
     trixd(lambda method, path: fabric()(method, path) if method == 'GET' else Answer(status, {'message': said}))
     payload = answered(here.post('/slurm_action/drain', json=['node001']))
-    assert payload['status'] is False and said in payload['data']
+    # the page renders the answer as HTML
+    assert payload['status'] is False and 'you hold &lt;none&gt;' in payload['data'], payload
+
+
+STATES_REFUSED = 'reading node states needs reader; you hold <none>'
+
+
+def states_refused(method, path):
+    if path == 'slurm/nodes/state':
+        return Answer(403, {'message': STATES_REFUSED})
+    return fabric()(method, path)
+
+
+def test_node_states_trixd_refuses_reach_the_page_as_text(here, trixd):
+    trixd(states_refused)
+    payload = answered(here.get('/slurm_info'))
+    assert payload == {'status': False, 'response': 'reading node states needs reader; you hold &lt;none&gt;'}
+
+
+@pytest.mark.parametrize('action', ['drain', 'resume'])
+def test_one_node_whose_states_trixd_refuses_shows_trixds_reason(here, trixd, action):
+    trixd(states_refused)
+    payload = answered(here.post(f'/slurm_action/{action}', json=['node001']))
+    assert payload == {'status': False, 'data': 'reading node states needs reader; you hold &lt;none&gt;'}
+    assert [method for method, _, _ in trixd.calls] == ['GET']
+
+
+# a switch's hosts: Slurm nodes, controllers Slurm does not know, a node drained by someone else
+SWITCH_HOSTS = ['node001', 'controller1', 'node002', 'node003', 'node004', 'controller2']
+DRAINED_ELSEWHERE = STATES + [{'name': 'node004', 'state': ['IDLE', 'DRAIN'], 'reason': 'disk replaced'}]
+
+
+@pytest.mark.parametrize('action', ['drain', 'resume'])
+def test_all_nodes_of_a_switch_sends_only_slurm_nodes_and_names_the_rest(here, trixd, action):
+    trixd(fabric(states=DRAINED_ELSEWHERE))
+    payload = answered(here.post(f'/slurm_action/{action}', json=SWITCH_HOSTS))
+    posts = [(path, body['names']) for method, path, body in trixd.calls if method == 'POST']
+    assert posts == [(f'slurm/nodes/actions/{action}', ['node001', 'node002', 'node003'])]
+    assert payload['status'] is True
+    assert payload['data'].startswith('Node node[001-003] has been ')
+    assert 'not Slurm nodes: controller1, controller2.' in payload['data']
+    assert 'drained for another reason: node004.' in payload['data']
+
+
+def test_all_nodes_of_a_switch_without_a_slurm_node_sends_nothing(here, trixd):
+    trixd(fabric(states=DRAINED_ELSEWHERE))
+    payload = answered(here.post('/slurm_action/drain', json=['controller1', 'node004']))
+    assert payload == {'status': False, 'data': 'No node to DRAIN. Not sent, as they are not Slurm nodes: '
+                                                'controller1. Not sent, as they are drained for another reason: node004.'}
+    assert [method for method, _, _ in trixd.calls] == ['GET']
 
 
 # ── power ────────────────────────────────────────────────────────────────
@@ -292,9 +329,9 @@ def test_a_refused_or_unanswered_power_action_is_shown_as_a_failure(here, refusa
     assert refusal in payload['message'] and 'Tried: trixd address' in payload['message']
 
 
-# ── sign-in, reach and the fallback ──────────────────────────────────────
+# ── sign-in ──────────────────────────────────────────────────────────────
 
-def test_with_trixd_here_and_nobody_signed_in_the_page_gets_trixds_prompt(here, source, trixd):
+def test_nobody_signed_in_gets_trixds_prompt(here, source, trixd):
     trixd(fabric())
     source['source'] = trixd_client.LOGIN
     answer = here.get('/graph')
@@ -302,73 +339,3 @@ def test_with_trixd_here_and_nobody_signed_in_the_page_gets_trixds_prompt(here, 
     page = here.get('/', headers={'Accept': 'text/html'})
     assert page.status_code == 401 and 'name="password"' in page.get_data(as_text=True)
     assert trixd.calls == []
-
-
-def test_reach_is_asked_once_for_a_request_however_many_calls_it_makes(here, app_module, trixd, monkeypatch):
-    asked = []
-    monkeypatch.setattr(app_module, 'trixd_answers', lambda: asked.append(1) or True, raising=False)
-    trixd(fabric())
-    here.post('/slurm_action/drain', json=['node001'])
-    assert len(trixd.calls) == 2
-    assert len(asked) == 1
-
-
-def closed_port() -> int:
-    """A loopback port nothing listens on, as with trixd stopped or not installed."""
-    listener = socket.socket()
-    listener.bind(('127.0.0.1', 0))
-    port = listener.getsockname()[1]
-    listener.close()
-    return port
-
-
-def test_reach_is_a_connection_to_trixds_address(app_module, source, monkeypatch):
-    listener = socket.socket()
-    listener.bind(('127.0.0.1', 0))
-    listener.listen(1)
-    port = listener.getsockname()[1]
-    monkeypatch.setattr(trixd_client, 'place', lambda: {**NOWHERE, 'endpoint': f'127.0.0.1:{port}'})
-    reach = REACH or (lambda: None)
-    try:
-        assert reach() is True
-    finally:
-        listener.close()
-    assert reach() is False
-
-
-def test_with_trixd_out_of_reach_every_route_works_as_before_trixd(client, app_module, source, trixd, monkeypatch):
-    """Nobody signed in to trixd either: no trixd login is asked for."""
-    source['source'] = trixd_client.LOGIN
-    monkeypatch.setattr(app_module, 'trixd_answers', REACH, raising=False)
-    monkeypatch.setattr(trixd_client, 'place', lambda: {**NOWHERE, 'endpoint': f'127.0.0.1:{closed_port()}'})
-    trixd(lambda method, path: pytest.fail(f'trixd was called: {method} {path}'))
-    ran = []
-
-    class Today:
-        def slurm_info(self):
-            ran.append('scontrol show node')
-            return {'status': True, 'response': [{'name': 'node001', 'state': 'idle'}]}
-
-        def slurm_drain(self, node_list):
-            ran.append(f'sudo scontrol drain {node_list}')
-            return {'status': True, 'response': 'Operation done'}
-
-    class Luna:
-        def get_raw(self, uri):
-            ran.append(f'luna {uri}')
-            return Answer(200, {'control': {'power': 'on'}})
-
-    monkeypatch.setattr(app_module, 'Helper', Today)
-    monkeypatch.setattr(app_module, 'Rest', Luna)
-    monkeypatch.setattr(app_module, 'fabric_unavailable', lambda: None)
-    monkeypatch.setattr(app_module, 'get_graph_data', lambda: ran.append('ibnetdiscover') or '')
-    monkeypatch.setattr(app_module, 'get_prometheus_data', lambda: ran.append('prometheus') or {})
-
-    assert client.get('/graph').status_code == 200
-    assert answered(client.get('/slurm_info'))['status'] is True
-    assert answered(client.post('/slurm_action/drain', json=['node001']))['status'] is True
-    assert answered(client.get('/perform/power/status/node001'))['status'] == 'success'
-    assert ran == ['ibnetdiscover', 'prometheus', 'scontrol show node', 'scontrol show node',
-                   'sudo scontrol drain node001', 'luna control/action/power/node001/_status']
-    page = client.get('/', headers={'Accept': 'text/html'})
-    assert page.status_code == 200 and 'trixd' not in page.get_data(as_text=True)

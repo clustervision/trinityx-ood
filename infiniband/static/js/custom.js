@@ -108,6 +108,8 @@ function wrapText(text, width) {
     });
 }
 
+const SLURM_STATES_FAILED = "The Slurm node states could not be loaded, so no host shows its Slurm state:";
+
 function slurm_info() {
     var url = window.location.href.replace('#', '') + "/slurm_info";
     console.debug("Calling:", url);
@@ -132,11 +134,16 @@ function slurm_info() {
 
                     resolve(node_list);
                 } else {
+                    // the server sends this reason escaped
+                    displayAlert("danger", `${SLURM_STATES_FAILED} ${response_data.response}`);
                     resolve([]);
                 }
             },
             error: function(err) {
-                reject(err);
+                let reason = err.statusText;
+                try { reason = JSON.parse(err.responseText).message || reason; } catch (e) {}
+                displayAlert("danger", `${SLURM_STATES_FAILED} ${$("<div>").text(reason).html()}`);
+                resolve([]);
             }
         });
     });
