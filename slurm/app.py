@@ -855,9 +855,13 @@ def index_route():
     return trixd_client.show_source(render_template(
         "pages/index.html",
         messages=[message] if message else [],
-        why=loaded.get("why") or [],
+        why=(loaded.get("why") or []) + ([UNRENDERED] if request.args.get("unrendered") else []),
         slurm_loaded={"stamp": loaded.get("stamp") or {}, "rules": loaded.get("rules") or ""},
     ), trixd.source)
+
+
+UNRENDERED = ("trixd's render has not written Luna's nodes into the Slurm files yet, so the "
+              "configurator's lines are still there: trixd's slurm/renders/config says why")
 
 
 @app.route("/set_manager", methods=["POST"])
@@ -869,7 +873,10 @@ def set_manager_route():
     asked = request.json
     to = "configurator" if asked.get("manager") == "OOD" else "luna"
     handed = trixd_wrote("slurm/files/actions/handover", {"to": to, "stamp": asked.get("stamp")})
-    return jsonify({"stamp": handed.get("stamp")})
+    said = {"stamp": handed.get("stamp")}
+    if "rendered" in handed:  # handed to Luna: whether trixd's render has written Luna's nodes
+        said["rendered"] = handed["rendered"]
+    return jsonify(said)
 
 
 @app.route("/get_manager")

@@ -182,6 +182,17 @@ def test_the_manager_switch_is_trixds_handover(client, trixd, files, slurm_files
     assert (answer.status_code, answer.get_json()) == (200, {'stamp': trixd.NEW_STAMP})
 
 
+def test_a_handover_to_luna_says_whether_trixds_render_wrote(client, trixd, files):
+    files()
+    trixd.answers['slurm/files/actions/handover'] = (200, {'owner': 'luna', 'rendered': False,
+                                                           'stamp': trixd.NEW_STAMP})
+    answer = client.post('/set_manager', data=json.dumps({'manager': 'default', 'stamp': PAGE_STAMP}),
+                         content_type='application/json')
+    assert answer.get_json() == {'stamp': trixd.NEW_STAMP, 'rendered': False}
+    page = client.get('/?unrendered=1').get_data(as_text=True)
+    assert 'trixd&#39;s render has not written Luna&#39;s nodes into the Slurm files yet' in page
+
+
 def test_a_refused_handover_keeps_trixds_status_and_words(client, trixd, files, slurm_files):
     before = files()
     trixd.answers['slurm/files/actions/handover'] = (409, {'message': 'the slurm files are the configurator\'s already'})
