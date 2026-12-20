@@ -189,8 +189,9 @@ function SetManager(OOD) {
         dataType: "json",
         success: function(data){
             // trixd rewrote the files and, handed to Luna, rendered its own nodes into them:
-            // the tables and the stamp this page holds are read again
-            window.location.reload();
+            // the tables and the stamp this page holds are read again, with a word where
+            // the render has not run yet
+            window.location.href = data.rendered === false ? `${baseUrl}?unrendered=1` : baseUrl;
         },
         error: function(data) {
             console.log(data);
