@@ -515,3 +515,16 @@ def test_luna_asking_for_the_persons_own_sign_in_is_not_resent(server):
     answer = trixd_client.Trixd().call('GET', 'luna/config/node')
     assert answer.status_code == 401
     assert server.seen == ['stale']
+
+
+# ── trixd not answering ─────────────────────────────────────────────────
+
+def test_a_page_with_trixd_not_answering_says_that_the_tile_needs_trixd(files):
+    import flask
+    with flask.Flask(__name__).test_request_context(headers={'Accept': 'text/html'}):
+        page, status = trixd_client.refused(flask.request, 'Slurm',
+                                            trixd_client.Unanswered('trixd did not answer: Connection refused'))
+    assert status == 503
+    assert '<p class="reason">This app needs trixd, and trixd did not answer.' in page
+    assert '<p class="hint">trixd did not answer: Connection refused</p>' in page
+    assert 'Try again' in page

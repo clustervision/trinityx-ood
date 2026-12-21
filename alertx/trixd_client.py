@@ -54,6 +54,7 @@ from constant import (
 
 PEERCRED, PERSON, CONFIG, LOGIN = 'peercred', 'person', 'config', 'login'
 NOT_LOGGED_IN = 'You are not logged in to trixd'
+NEEDS_TRIXD = 'This app needs trixd, and trixd did not answer. Start trixd on the controller and try again.'
 API = '/api/v1'
 SIGN_IN = f'{API}/auth/token'
 # trixd's forward answers 401 with this when Luna wants the person's own Luna sign-in;
@@ -79,6 +80,7 @@ PAGE = """<!doctype html>
     <h1>{{ title }}</h1>
     {% if error_only %}
     <p class="reason">{{ reason }}</p>
+    {% if detail %}<p class="hint">{{ detail }}</p>{% endif %}
     {% if again %}<p><a href="">Try again</a></p>{% endif %}
     {% else %}
     <p>Log in to trixd as yourself. Your password is used for this login only and is not
@@ -546,8 +548,11 @@ def refused(request, title: str, refusal: Exception, key: str = 'message'):
         return jsonify({key: reason(refusal)}), refusal.status
     where = place()
     if not isinstance(refusal, NotLoggedIn):
-        return render_template_string(PAGE, title=title, reason=str(refusal), error_only=True,
-                                      again=isinstance(refusal, Busy),
+        # Not answering at all is not a refusal: the tile cannot work without trixd.
+        silent = isinstance(refusal, Unanswered) and not isinstance(refusal, Busy)
+        return render_template_string(PAGE, title=title, reason=NEEDS_TRIXD if silent else str(refusal),
+                                      detail=str(refusal) if silent else '', error_only=True,
+                                      again=isinstance(refusal, Unanswered),
                                       tried=tried(where)), refusal.status
     return _form(title, where, str(refusal)), 401
 
