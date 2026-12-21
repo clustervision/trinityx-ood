@@ -434,7 +434,7 @@ let ServiceContent = JSON.stringify({}, null, 2);
 <template>
 
   <header>
-    <TopNavigation :url = "url" :promQLurl="promQLurl" configType="generic" :configuration="configuration" :save_configuration = "save_configuration" />
+    <TopNavigation :url = "url" :promQLurl="promQLurl" configType="generic" :configuration="generic_config" :save_configuration = "save_configuration" />
   </header>
 
   <div class="layout-wrapper layout-content-navbar">

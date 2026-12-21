@@ -292,8 +292,8 @@ class Rest():
 
     def get_global_hw(self):
         """
-        The settings new hardware rules start from, from trixd; a value not set is false, as
-        Luna's export answered it.
+        The settings new hardware rules start from, from trixd; a value trixd does not hold
+        reads as trixd writes it into new rules: nhc on, not disabled.
         """
         status = False
         response = {}
@@ -309,7 +309,7 @@ class Rest():
                 raise trixd_client.Declined(response_json["message"], max(call.status_code, 400))
             else:
                 held = (response_json.get('settings') or {}).get('hw') or {}
-                response = {'hw': {'nhc': held.get('nhc', False), 'disabled': held.get('disabled', False)}}
+                response = {'hw': {'nhc': held.get('nhc', True), 'disabled': held.get('disabled', False)}}
                 status = True
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
             raise trixd_client.Unanswered(f'trixd did not answer: {error}') from error
@@ -320,16 +320,21 @@ class Rest():
 
     def post_global_hw(self, data=None):
         """
-        Replace the settings in trixd; a value not sent is false, as Luna stored it. Answers
+        Replace the settings in trixd; a value not sent keeps what trixd holds. Answers
         the settings and the nodes whose hardware rule files trixd holds: trixd leaves those
         as written, and Luna's import relabelled every one, so the caller does.
         """
+        # read first: trixd replaces the settings as a whole, and the page sends one switch per save
+        read, held = self.get_global_hw()
+        if not read:
+            raise trixd_client.Declined('trixd answered the settings with something other than JSON, '
+                                        'so nothing was saved', 502)
         headers = {'x-access-tokens': self.get_token(), 'Content-Type':'application/json'}
         daemon_url = f'{self.prometheus}/settings'
         self.logger.info(f'PATCH URL => {daemon_url}')
         self.logger.debug(f'PATCH DATA => {data}')
         sent = (data or {}).get('hw') or {}
-        hw = {'nhc': sent.get('nhc', False), 'disabled': sent.get('disabled', False)}
+        hw = {key: sent.get(key, held['hw'][key]) for key in ('nhc', 'disabled')}
         try:
             http_response = self.session.patch(url=daemon_url, json={'settings': {'hw': hw}}, headers=headers, timeout=TRIXD_TIMEOUT, verify=self.security)
             self.logger.info(f'Response {http_response.content} & HTTP Code {http_response.status_code}')
