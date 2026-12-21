@@ -186,7 +186,6 @@ sys.modules['slurmlint.linter'] = _sl_l
 
 _helpers = types.ModuleType('helpers')
 _helpers.get_luna_nodes = lambda: {}
-_helpers.managed_by_ood = lambda: False
 sys.modules['helpers'] = _helpers
 
 
