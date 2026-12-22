@@ -28,6 +28,7 @@ TRIED = ('. Tried: trixd address http://localhost:7071 (the default, as no trixd
 READS = ('/get_rules', '/get_global', '/get_nodes/node001')
 WRITES = ('/save_config', '/save_nodes', '/set_global')
 RULE = {'alert': 'NodeDown', 'expr': 'up == 0', 'labels': {'severity': 'critical'}}
+SETTINGS = 'http://localhost:7071/api/v1/prometheus/settings'
 # a body each write takes: a save without rules is refused before it reaches trixd or Luna
 BODIES = {'/save_config': {'groups': [{'name': 'trinityx', 'rules': [RULE]}]},
           '/save_nodes': [{'hostname': 'node001', 'force': True}],
@@ -95,6 +96,15 @@ def trixd(monkeypatch):
     return stand_in
 
 
+def past_the_read(trixd, answer, held=None):
+    """answer for every call but the read of the held settings that a settings save starts with."""
+    def answers(url):
+        if trixd.calls[-1][:2] == ('get', SETTINGS):
+            return Answer(200, {'settings': {'hw': held or {}}})
+        return answer
+    return answers
+
+
 def events(answer) -> list:
     """The events of a stream, as (name, data)."""
     blocks = [block.split('\n', 1) for block in answer.get_data(as_text=True).strip().split('\n\n')]
@@ -119,7 +129,7 @@ def test_a_message_in_place_of_the_data_is_a_failed_call_whatever_its_status(cli
 def test_a_write_luna_refuses_is_its_status_and_reason_whatever_content_type_it_comes_with(client, trixd):
     refusal = {'message': 'import is not permitted: that is for rootus and admin users'}
     for kind in ('text/html; charset=utf-8', 'application/json'):
-        trixd(Answer(403, refusal, kind))
+        trixd(past_the_read(trixd, Answer(403, refusal, kind)))
         for route in WRITES:
             answer = client.post(route, json=BODIES[route])
             assert (answer.status_code, answer.get_json()) == (403, {'response': refusal['message']}), (route, kind)
@@ -147,6 +157,7 @@ def test_a_trixd_that_does_not_answer_is_a_503_naming_the_address_and_the_socket
     for route in READS:
         answer = client.get(route)
         assert (answer.status_code, answer.get_json()) == (503, said), route
+    trixd(past_the_read(trixd, lost))
     for route in WRITES:
         answer = client.post(route, json=BODIES[route])
         assert (answer.status_code, answer.get_json()) == (503, said), route
@@ -268,11 +279,37 @@ def test_a_node_reset_is_one_patch_and_each_node_answers_as_luna_did(client, tri
                                                'message': 'not a node Luna knows'}]}
 
 
-def test_settings_nobody_has_set_are_both_false(client, trixd):
-    trixd(Answer(200, {'settings': {}}))
+@pytest.mark.parametrize('held, shown', [
+    ({}, {'nhc': True, 'disabled': False}),
+    ({'hw': {'nhc': False, 'disabled': True}}, {'nhc': False, 'disabled': True}),
+], ids=('none held', 'as held'))
+def test_the_settings_reach_the_page_as_trixd_writes_them_into_new_rules(client, trixd, held, shown):
+    trixd(Answer(200, {'settings': held}))
     answer = client.get('/get_global')
     assert trixd.calls[-1][1] == 'http://localhost:7071/api/v1/prometheus/settings'
-    assert answer.get_json() == {'hw': {'nhc': False, 'disabled': False}}
+    assert answer.get_json() == {'hw': shown}
+
+
+@pytest.mark.parametrize('held, sent, saved', [
+    ({'nhc': True, 'disabled': False}, {'disabled': True}, {'nhc': True, 'disabled': True}),
+    ({'nhc': False, 'disabled': True}, {'nhc': True}, {'nhc': True, 'disabled': True}),
+    ({}, {'disabled': True}, {'nhc': True, 'disabled': True}),
+], ids=repr)
+def test_a_settings_save_of_one_switch_keeps_the_other_as_trixd_holds_it(client, trixd, held, sent, saved):
+    trixd(past_the_read(trixd, Answer(200, {'nodes': []}), held))
+    client.post('/set_global', json={'hw': sent}).get_data()
+    assert [body for method, url, body in trixd.calls if (method, url) == ('patch', SETTINGS)] == [{'settings': {'hw': saved}}]
+
+
+@pytest.mark.parametrize('read, status, said', [
+    (Answer(502, {'message': 'no settings today'}), 502, 'no settings today'),
+    (NotJson(200), 502, 'trixd answered the settings with something other than JSON, so nothing was saved'),
+], ids=('refused', 'not json'))
+def test_a_settings_save_sends_nothing_when_the_held_settings_cannot_be_read(client, trixd, read, status, said):
+    trixd(read)
+    answer = client.post('/set_global', json={'hw': {'disabled': True}})
+    assert [call[:2] for call in trixd.calls if call[0] != 'get'] == []
+    assert (answer.status_code, answer.get_json()) == (status, {'response': said})
 
 
 def test_a_settings_save_relabels_every_rule_file_held_as_luna_did(client, trixd):
@@ -285,7 +322,8 @@ def test_a_settings_save_relabels_every_rule_file_held_as_luna_did(client, trixd
     trixd(answers)
     seen = events(client.post('/set_global', json={'hw': {'nhc': True}}))
     hw = {'nhc': True, 'disabled': False}
-    assert trixd.calls == [('patch', 'http://localhost:7071/api/v1/prometheus/settings', {'settings': {'hw': hw}}),
+    assert trixd.calls == [('get', SETTINGS, None),
+                           ('patch', 'http://localhost:7071/api/v1/prometheus/settings', {'settings': {'hw': hw}}),
                            ('get', 'http://localhost:7071/api/v1/prometheus/hw-rules-held', None),
                            ('patch', 'http://localhost:7071/api/v1/prometheus/hw-rules',
                             {'nodes': [{'node': 'node001', **hw}]})]
@@ -345,8 +383,8 @@ def test_a_settings_save_with_no_rule_file_held_relabels_nothing(client, trixd):
     trixd(answers)
     answer = client.post('/set_global', json={'hw': {'nhc': True}})
     answer.get_data()
-    assert [call[1] for call in trixd.calls] == ['http://localhost:7071/api/v1/prometheus/settings',
-                                                 'http://localhost:7071/api/v1/prometheus/hw-rules-held']
+    assert [call[:2] for call in trixd.calls] == [('get', SETTINGS), ('patch', SETTINGS),
+                                                  ('get', 'http://localhost:7071/api/v1/prometheus/hw-rules-held')]
     assert [name for name, _ in events(answer)] == ['meta', 'done']
 
 

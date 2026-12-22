@@ -56,7 +56,6 @@ from base.config import (
 
 from helpers import (
     get_luna_nodes,
-    managed_by_ood,
 )
 import trixd_client
 
@@ -844,8 +843,6 @@ def index_route():
     """Render the index page."""
     message = request.args.get("message")
 
-    #if not managed_by_ood():
-    #    return render_template("pages/unmanaged.html")
     trixd = trixd_client.Trixd()
     # a refused sign-in shows at once, as the password prompt or trixd's message
     trixd.token()

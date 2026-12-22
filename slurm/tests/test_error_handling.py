@@ -11,8 +11,6 @@ trixd's status.
 
 import importlib.util
 import os
-import sys
-import types
 
 import pytest
 
@@ -102,15 +100,8 @@ def test_a_refused_sign_in_on_a_call_answers_its_reason_not_500(slurm_app, monke
     assert 'peercred socket ' in said
 
 
-def _helpers_as_shipped(slurm_app, monkeypatch):
-    """helpers.py itself; the conftest stands in for it because of its parsers."""
-    for name, parser in (('trinityx_config_manager', None), ('trinityx_config_manager.parsers', None),
-                         ('trinityx_config_manager.parsers.ood_slurm_partitions', 'OODSlurmPartitionsConfigParser'),
-                         ('trinityx_config_manager.parsers.ood_slurm_nodes', 'OODSlurmNodesConfigParser')):
-        module = types.ModuleType(name)
-        if parser:
-            setattr(module, parser, object)
-        monkeypatch.setitem(sys.modules, name, module)
+def _helpers_as_shipped(slurm_app):
+    """helpers.py itself, where the conftest stands in for it."""
     spec = importlib.util.spec_from_file_location(
         'helpers_as_shipped', os.path.join(os.path.dirname(slurm_app.__file__), 'helpers.py'))
     helpers = importlib.util.module_from_spec(spec)
@@ -128,7 +119,7 @@ def test_an_error_trixd_answers_the_node_list_with_keeps_its_status_not_500(slur
                         lambda self, method, path, body=None:
                         Whoami('manager') if path == 'auth/whoami' else Answer())
     monkeypatch.setattr(slurm_app, 'get_luna_nodes',
-                        _helpers_as_shipped(slurm_app, monkeypatch).get_luna_nodes)
+                        _helpers_as_shipped(slurm_app).get_luna_nodes)
     with slurm_app.app.test_client() as client:
         answer = client.get('/json/luna/nodes', headers={'Accept': 'application/json'})
     assert answer.status_code == 403
