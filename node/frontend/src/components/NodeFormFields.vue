@@ -36,12 +36,6 @@ import { validateNodeNameInput } from '@/constants/displayName'
 const renameIcon = punAppAssetUrl('icons/icon-rename.png')
 import type { NodeFormInterface, NodeFormData, InventoryIpv4Record } from '@/types'
 
-const CLEARABLE_EDITOR_FIELDS = new Set([
-  'prescript',
-  'partscript',
-  'postscript',
-])
-
 const props = withDefaults(defineProps<{
   mode?: 'add' | 'edit' | 'clone'
   recordName?: string
@@ -87,8 +81,8 @@ const showAdvanced = ref(false)
 const originalNodeName = ref('')
 const initialInterfacesJson = ref('')
 const initialGroupname = ref('')
-/** True when node loaded with OS image inherited from group (empty select = keep inheriting). */
-const osimageLoadedAsInherited = ref(false)
+/** The form's values as it opened: an edit sends only what the person changed. */
+let valuesAtOpen: Record<string, unknown> = {}
 /** Fallback image name for inherit label when group map has no entry. */
 const osimageInheritFallback = ref('')
 const nameInlineEdit = ref(false)
@@ -125,14 +119,12 @@ function toggleOsimageMenu() {
 }
 
 function pickOsimageInherit() {
-  if (form.osimage) osimageLoadedAsInherited.value = false
   form.osimage = ''
   closeOsimageMenu()
 }
 
 function pickOsimageOverride(name: string) {
   form.osimage = name
-  osimageLoadedAsInherited.value = false
   closeOsimageMenu()
 }
 
@@ -263,11 +255,9 @@ function hydrateForm(d: Record<string, unknown> | null) {
     // Empty option label shows e.g. "rocky | inherited from group"; plain "rocky" is a separate override.
     if ((props.mode === 'edit' || props.mode === 'clone') && src === 'group') {
       form.osimage = ''
-      osimageLoadedAsInherited.value = true
       osimageInheritFallback.value = effective || fromGroup
     } else {
       form.osimage = effective
-      osimageLoadedAsInherited.value = false
       osimageInheritFallback.value = fromGroup
     }
   }
@@ -317,6 +307,7 @@ function hydrateForm(d: Record<string, unknown> | null) {
     nameInlineEdit.value = false
     initialInterfacesJson.value = JSON.stringify(toRaw(form.interfaces))
     initialGroupname.value = String(form.groupname ?? '').trim()
+    valuesAtOpen = { ...toRaw(form) }
     nextTick(() => emit('hydrated'))
   }
 }
@@ -326,7 +317,6 @@ watch(
   () => {
     initialInterfacesJson.value = ''
     initialGroupname.value = ''
-    osimageLoadedAsInherited.value = false
     osimageInheritFallback.value = ''
   },
 )
@@ -546,6 +536,7 @@ function buildLunaNodeRecord(): Record<string, unknown> {
   for (const f of scalarFields) {
     const v = (form as Record<string, unknown>)[f]
     if (v == null) continue
+    if (props.mode === 'edit' && f !== 'name' && v === valuesAtOpen[f]) continue
     let out: string | boolean = String(v)
     if (typeof v === 'string') {
       if (f === 'newnodename' && isClone) {
@@ -556,18 +547,9 @@ function buildLunaNodeRecord(): Record<string, unknown> {
       if (isClone && typeof out === 'string' && out.trim() === '') continue
     }
     if (typeof out === 'string' && out.trim() === '') {
-      if (props.mode === 'edit' && CLEARABLE_EDITOR_FIELDS.has(f)) {
-        record[f] = ''
-      } else if (
-        f === 'osimage' &&
-        props.mode === 'edit' &&
-        !osimageLoadedAsInherited.value
-      ) {
-        // Clear node-level osimage override so group inheritance applies.
-        record.osimage = ''
-      }
-      // Inherited (empty) and already inheriting: omit osimage entirely.
-      continue
+      // An edit gets here only for a field the person emptied: '' clears the node's own value.
+      if (props.mode !== 'edit' || f === 'name') continue
+      out = ''
     }
     const postKey = SCALAR_TO_POST_KEY[f as keyof typeof SCALAR_TO_POST_KEY] || f
     if (!LUNA_NODE_SCALAR_KEYS.has(postKey)) continue
