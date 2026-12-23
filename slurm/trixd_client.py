@@ -252,8 +252,9 @@ def describe(source: str) -> str:
     """
     Which account the tile uses, in words for its log and its page.
     """
+    if source == PEERCRED:
+        return f'signed in as {account(PEERCRED)}'
     return {
-        PEERCRED: "your own account, through trixd's peercred socket",
         PERSON: f'your own trixd login ({TRIXD_PERSON_INI})',
         CONFIG: 'the OnDemand trixd account',
         LOGIN: 'nobody yet: not logged in to trixd',
@@ -592,6 +593,6 @@ def show_source(html: str, source: str) -> str:
     """
     The page says which trixd account the tile works with, not only its log.
     """
-    note = ('<div style="position:fixed;right:.6rem;bottom:.3rem;font:12px system-ui,sans-serif;'
-            f'opacity:.7;z-index:9999">trixd: {escape(describe(source))}</div>')
+    note = ('<div style="padding:.3rem 1rem .6rem;text-align:center;font:12px system-ui,sans-serif;'
+            f'opacity:.7">trixd: {escape(describe(source))}</div>')
     return html.replace('</body>', f'{note}</body>', 1)

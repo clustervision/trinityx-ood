@@ -159,7 +159,10 @@ def test_the_ondemand_account_alone_is_used_and_named_on_the_page(tile):
     ondemand_ini(tile)
     answer = tile.get('/', headers=HTML)
     assert answer.status_code == 200
-    assert 'the OnDemand Luna account' in answer.get_data(as_text=True)
+    page = answer.get_data(as_text=True)
+    assert 'the OnDemand Luna account' in page
+    # a line at the end of the page, never one laid over its tables
+    assert 'position' not in page.split('">Luna: ')[0].rsplit('"', 1)[1]
     assert Luna.calls[0] == ('POST', '/token', {'username': 'ood', 'password': 'right'})
     # its token stays in the tile's memory: no file is written for the OnDemand account
     assert os.listdir(tile.home) == []

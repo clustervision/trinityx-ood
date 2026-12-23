@@ -201,6 +201,11 @@ html, body, #app {
   overflow-y: auto;
 }
 
+#app {
+  height: auto;
+  overflow: visible;
+}
+
 .session-expired-banner {
   position: sticky;
   top: 0;

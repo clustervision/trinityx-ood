@@ -337,6 +337,6 @@ def show_source(html: str, source: str) -> str:
     """
     The page says which Luna account the tile works with, not only its log.
     """
-    note = ('<div style="position:fixed;right:.6rem;bottom:.3rem;font:12px system-ui,sans-serif;'
-            f'opacity:.7;z-index:9999">Luna: {escape(describe(source))}</div>')
+    note = ('<div style="padding:.3rem 1rem .6rem;text-align:center;font:12px system-ui,sans-serif;'
+            f'opacity:.7">Luna: {escape(describe(source))}</div>')
     return html.replace('</body>', f'{note}</body>', 1)

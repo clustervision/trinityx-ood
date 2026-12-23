@@ -7,6 +7,7 @@ what a person sees when trixd will not take their sign-in or answers a call with
 """
 
 import os
+import pwd
 import re
 
 import pytest
@@ -135,10 +136,13 @@ def test_creating_a_name_that_is_taken_changes_nothing(client, trixd, luna):
 
 # ── Luna's rights, TRIX-2397 ────────────────────────────────────────────
 
-def test_the_page_has_the_luna_tabs_and_says_which_trixd_account_it_uses(client):
+def test_the_page_has_the_luna_tabs_and_says_which_trixd_account_it_uses(client, monkeypatch):
+    monkeypatch.setattr(trixd_client.pwd, 'getpwuid', lambda uid: pwd.struct_passwd(('admin',) + ('',) * 6))
     page = client.get('/', headers=HTML).get_data(as_text=True)
     assert 'id="usergroups-tab"' in page and 'id="roles-tab"' in page
-    assert "trixd: your own account, through trixd&#39;s peercred socket" in page
+    assert 'trixd: signed in as admin</div>' in page
+    # a line at the end of the page, never one laid over its tables
+    assert 'position' not in page.split('">trixd: ')[0].rsplit('"', 1)[1]
 
 
 def test_the_page_asks_neither_daemon_who_you_are(client, luna, monkeypatch):
