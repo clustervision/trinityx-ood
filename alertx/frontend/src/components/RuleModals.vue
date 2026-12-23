@@ -67,16 +67,24 @@ const editable = (row: Row) => ({
 // Centralized state for rule data
 const ruleData = reactive(editable(props.row));
 
+const show = (newRow: Row) => {
+  // a row takes over the window of a removed one, whose own fields must not stay behind
+  for (const key of Object.keys(ruleData)) {
+    if (!(key in newRow)) { delete (ruleData as Record<string, unknown>)[key]; }
+  }
+  Object.assign(ruleData, editable(newRow));
+};
+
 watch(
   () => props.row,
-  (newRow) => {
-    // a row takes over the window of a removed one, whose own fields must not stay behind
-    for (const key of Object.keys(ruleData)) {
-      if (!(key in newRow)) { delete (ruleData as Record<string, unknown>)[key]; }
-    }
-    Object.assign(ruleData, editable(newRow));
-  },
+  show,
   { deep: true, immediate: true } // Ensure deep watching and immediate reaction
+);
+
+// The add window has no row that changes: it starts empty again once a rule was added
+watch(
+  () => props.configuration?.groups?.[0]?.rules?.length,
+  () => { if (props.index === 0) { show(props.row); } }
 );
 
 
