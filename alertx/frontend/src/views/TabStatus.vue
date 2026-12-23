@@ -318,11 +318,22 @@ export default defineComponent({
             this.noRowsAlertManager = `[Alert Manager] :: ${alert_manager.data.degraded || "Alertmanager is away."}\n\t Falling back to Prometheus data.`;
             this.noRowsTypeAlertManager = 'warning';
           } else {
+            // rules share a name, so a rule is found by an alert it holds: each of those under
+            // its name and host, once, not every rule again for every alert
+            const held = new Map<string, { rule: AlertRules; labels: object }[]>();
+            (alert_groups as Prometheus[]).forEach(group => group.rules.forEach(rule => (rule.alerts || []).forEach(one => {
+              const key = `${rule.name}\n${one.labels.hostname}`;
+              held.set(key, (held.get(key) || []).concat({ rule, labels: one.labels }));
+            })));
+            // Alertmanager's copy has labels added and dropped on its way: the ones both carry decide
+            const same = (ours: object, theirs: object) => Object.entries(ours).every(([label, value]) => !(label in theirs) || String(value) === String(theirs[label as keyof typeof theirs]));
             alert_manager.data.alerts.forEach((alert: AlertManager) => {
                 let ruleBelongs;
                 let alertsBelongs;
                 if (alert_groups.length !== 0){
-                  const match = (alert_groups as Prometheus[]).flatMap(group => group.rules).find(rule => rule.name === alert.labels.alertname && rule.labels?.category === alert.labels.category);
+                  // no alert of it left: by name as before, but never a hardware rule, which is one node's own
+                  const match = held.get(`${alert.labels.alertname}\n${alert.labels.hostname}`)?.find(one => same(one.labels, alert.labels))?.rule
+                    ?? (alert_groups as Prometheus[]).filter(group => group.name !== "trinityx_hw").flatMap(group => group.rules).find(rule => rule.name === alert.labels.alertname && rule.labels?.category === alert.labels.category);
                   if (match) {
                     const { alerts, ...cleanRule } = match;
                     const matchedAlerts = alerts?.filter(a => a.labels?.hostname === alert.labels.hostname);
