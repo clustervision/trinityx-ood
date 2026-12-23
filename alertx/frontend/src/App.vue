@@ -226,14 +226,9 @@ let ServiceContent = JSON.stringify({}, null, 2);
     }
 
     function mergeConfigurations(generic_config: object, service_config: object) {
-      const configuration = {
-        groups: [
-          {
-            name: "trinityx",
-            rules: [...(generic_config as Configuration).groups[0].rules, ...(service_config as Configuration).groups[0].rules]
-          }
-        ]
-      };
+      const groups = [...(generic_config as Configuration).groups, ...(service_config as Configuration).groups];
+      const rules = groups.flatMap(group => group.rules);
+      const configuration = { groups: [{ name: "trinityx", rules }] };
       return configuration;
     }
 
