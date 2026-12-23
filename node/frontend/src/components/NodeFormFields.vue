@@ -81,7 +81,7 @@ const showAdvanced = ref(false)
 const originalNodeName = ref('')
 const initialInterfacesJson = ref('')
 const initialGroupname = ref('')
-/** The form's values as it opened: an edit sends only what the person changed. */
+/** The form's values as it opened: an edit or a clone sends only what the person changed. */
 let valuesAtOpen: Record<string, unknown> = {}
 /** Fallback image name for inherit label when group map has no entry. */
 const osimageInheritFallback = ref('')
@@ -298,6 +298,8 @@ function hydrateForm(d: Record<string, unknown> | null) {
   }
   form.comment = d.comment != null ? String(d.comment) : ''
   form.interfaces = normalizeNodeInterfaces(d.interfaces)
+  // A clone is another machine: its MAC addresses are for the person to enter.
+  if (props.mode === 'clone') for (const row of form.interfaces) row.macaddress = ''
   if (form.interfaces.length) showInterfaces.value = true
   if (props.mode === 'edit') {
     const n = String(d.name || props.recordName || '').trim()
@@ -310,6 +312,7 @@ function hydrateForm(d: Record<string, unknown> | null) {
     valuesAtOpen = { ...toRaw(form) }
     nextTick(() => emit('hydrated'))
   }
+  if (props.mode === 'clone') valuesAtOpen = { ...toRaw(form) }
 }
 
 watch(
@@ -536,7 +539,7 @@ function buildLunaNodeRecord(): Record<string, unknown> {
   for (const f of scalarFields) {
     const v = (form as Record<string, unknown>)[f]
     if (v == null) continue
-    if (props.mode === 'edit' && f !== 'name' && v === valuesAtOpen[f]) continue
+    if (props.mode !== 'add' && f !== 'name' && v === valuesAtOpen[f]) continue
     let out: string | boolean = String(v)
     if (typeof v === 'string') {
       if (f === 'newnodename' && isClone) {
@@ -544,11 +547,11 @@ function buildLunaNodeRecord(): Record<string, unknown> {
       } else if (f === 'name' && props.mode === 'add') {
         out = normalizeLunaNodeName(v)
       }
-      if (isClone && typeof out === 'string' && out.trim() === '') continue
     }
     if (typeof out === 'string' && out.trim() === '') {
-      // An edit gets here only for a field the person emptied: '' clears the node's own value.
-      if (props.mode !== 'edit' || f === 'name') continue
+      // An edit or a clone gets here only for a field the person emptied: '' leaves the
+      // node without a value of its own.
+      if (props.mode === 'add' || f === 'name' || f === 'newnodename') continue
       out = ''
     }
     const postKey = SCALAR_TO_POST_KEY[f as keyof typeof SCALAR_TO_POST_KEY] || f

@@ -441,8 +441,9 @@ export async function fetchNodeOsgrabData(name: string): Promise<OsPushGrabPaylo
   return fetchNodeOspushData(name)
 }
 
-async function postSubmitResult(url: string, body: unknown): Promise<SubmitResult> {
-  const encodedBody = omitEmptyStringsDeep(transformEditorFieldsDeep(body, 'encode'))
+async function postSubmitResult(url: string, body: unknown, omitEmpty = true): Promise<SubmitResult> {
+  const encoded = transformEditorFieldsDeep(body, 'encode')
+  const encodedBody = omitEmpty ? omitEmptyStringsDeep(encoded) : encoded
   const { res, text } = await fetchText(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -539,7 +540,8 @@ export async function submitNodeRename(
 export async function submitNodeClone(source: string, record: Record<string, unknown>): Promise<SubmitResult> {
   const sourceName = String(source).trim()
   const body = { config: { node: { [sourceName]: { ...record, name: sourceName } } } }
-  return postSubmitResult(`${apiV1Base()}/clone`, body)
+  // A clone starts from the source's own values, so an emptied field is always sent.
+  return postSubmitResult(`${apiV1Base()}/clone`, body, false)
 }
 
 export async function submitOspush(nodeName: string, fields: Record<string, unknown>): Promise<SubmitResult> {
