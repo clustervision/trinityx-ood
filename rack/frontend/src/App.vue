@@ -290,5 +290,10 @@ html, body, #app {
   .layout-footer {
     display: none;
   }
+
+  /* no footer row to stand on: the account line stays at the end of the page */
+  body > .tx-account {
+    margin-top: 0;
+  }
 }
 </style>

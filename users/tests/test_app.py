@@ -143,7 +143,7 @@ def test_the_page_has_the_luna_tabs_and_says_which_trixd_account_it_uses(client,
     assert 'trixd: signed in as admin</div>' in page
     # never laid over the page's tables: on the footer's row only where the three texts fit
     assert 'position:fixed' not in page
-    narrow, wide = page.partition('<style>.tx-account')[2].partition('@media (min-width:1200px)')[::2]
+    narrow, wide = page.partition('<style>.tx-account')[2].partition('@media (min-width:1000px)')[::2]
     assert 'margin-top:-' in wide and 'margin' not in narrow
 
 
