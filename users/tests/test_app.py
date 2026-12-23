@@ -141,8 +141,10 @@ def test_the_page_has_the_luna_tabs_and_says_which_trixd_account_it_uses(client,
     page = client.get('/', headers=HTML).get_data(as_text=True)
     assert 'id="usergroups-tab"' in page and 'id="roles-tab"' in page
     assert 'trixd: signed in as admin</div>' in page
-    # a line at the end of the page, never one laid over its tables
-    assert 'position' not in page.split('">trixd: ')[0].rsplit('"', 1)[1]
+    # never laid over the page's tables: on the footer's row only where the three texts fit
+    assert 'position:fixed' not in page
+    narrow, wide = page.partition('<style>.tx-account')[2].partition('@media (min-width:1200px)')[::2]
+    assert 'margin-top:-' in wide and 'margin' not in narrow
 
 
 def test_the_page_asks_neither_daemon_who_you_are(client, luna, monkeypatch):
