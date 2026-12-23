@@ -35,6 +35,7 @@ import sys
 import requests
 import urllib3
 import json
+from urllib.parse import urlsplit
 from flask import Flask, render_template, request, jsonify, stream_with_context, Response
 from flask_cors import CORS
 from constant import LICENSE, APP_STATE, RELABEL_BATCH_SIZE
@@ -86,11 +87,19 @@ def proxy():
         return jsonify({'error': 'URL parameter is required'}), 400
 
     try:
+        address = urlsplit(target_url).netloc
+    except ValueError:
+        address = ''
+    # the address Helper.app_url gives the page
+    if address != f"{request.host.split(':')[0]}:9090":
+        return jsonify({'error': 'Only the Prometheus of this cluster can be read'}), 403
+
+    try:
         response = requests.get(target_url, verify=False, timeout=(HTTP_CONNECT_TIMEOUT, HTTP_READ_TIMEOUT))
         try:
             return jsonify(response.json()), response.status_code
         except ValueError:
-            return Response(response.content, status=response.status_code, content_type=response.headers.get('content-type', 'text/plain'))
+            return Response(response.content, status=response.status_code, content_type='text/plain')
     except requests.exceptions.Timeout as exc:
         return jsonify({'error': f'Upstream request timed out: {exc}'}), 504
     except requests.exceptions.RequestException as exc:

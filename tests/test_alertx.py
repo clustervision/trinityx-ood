@@ -647,3 +647,20 @@ def test_the_alerts_read_every_minute_are_logged_only_when_trixd_refuses_them(cl
     trixd(Answer(403, {'message': 'this needs reader; you hold none'}))
     client.get('/get_alerts')
     assert 'this needs reader; you hold none' in caplog.text
+
+
+@pytest.mark.parametrize('url', ['http://elsewhere:9090/x.html', 'http://localhost:8080/', 'http://localhost:9090@elsewhere/',
+                                 'http://elsewhere/?localhost:9090', 'http://[broken/', 'file:///etc/passwd'])
+def test_the_proxy_reads_no_other_address_than_prometheus(client, monkeypatch, url):
+    asked = []
+    monkeypatch.setattr(app.requests, 'get', lambda url, **_: asked.append(url) or Answer(200, {}))
+    answer = client.get('/proxy', query_string={'url': url})
+    assert (asked, answer.status_code) == ([], 403)
+
+
+def test_what_prometheus_answers_is_never_a_page_of_the_portal(client, monkeypatch):
+    page = app.requests.Response()
+    page.status_code, page._content, page.headers['content-type'] = 200, b'<script></script>', 'text/html'
+    monkeypatch.setattr(app.requests, 'get', lambda url, **_: page)
+    answer = client.get('/proxy', query_string={'url': 'http://localhost:9090/graph'})
+    assert (answer.status_code, answer.mimetype) == (200, 'text/plain')
