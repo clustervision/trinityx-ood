@@ -602,6 +602,15 @@ def test_luna_asking_for_the_persons_own_sign_in_is_not_resent(server):
     assert server.seen == ['stale']
 
 
+def test_the_name_is_looked_up_for_the_socket_only(monkeypatch):
+    def no_entry(uid):
+        raise KeyError(f'getpwuid(): uid not found: {uid}')
+    assert trixd_client.describe(trixd_client.PEERCRED) == f'signed in as {ME}'
+    monkeypatch.setattr(trixd_client.pwd, 'getpwuid', no_entry)
+    for source in (trixd_client.PERSON, trixd_client.CONFIG, trixd_client.LOGIN):
+        assert trixd_client.describe(source)
+
+
 # ── trixd not answering ─────────────────────────────────────────────────
 
 def test_a_page_with_trixd_not_answering_says_that_the_tile_needs_trixd(files):

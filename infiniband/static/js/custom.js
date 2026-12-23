@@ -536,7 +536,7 @@ const Context = {
     _containerInitialized() {
         // Set the container height to 80% of the window height
         var canvasHeight = window.innerHeight * 0.80;
-        $("#app-container .row").height(canvasHeight);
+        $("#app-container .row").css("min-height", canvasHeight);
 
     },
     async _graphInitialized() {

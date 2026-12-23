@@ -16,8 +16,10 @@
   --rack-label-bg: #e9ecef;
 }
 
+/* .tx-account is the account line the backend adds after #app: the footer's font */
 body,
-#app {
+#app,
+.tx-account {
   font-family: var(--font-geist);
   font-weight: 400;
 }

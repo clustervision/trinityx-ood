@@ -201,6 +201,11 @@ html, body, #app {
   overflow-y: auto;
 }
 
+#app {
+  height: auto;
+  overflow: visible;
+}
+
 .session-expired-banner {
   position: sticky;
   top: 0;
@@ -284,6 +289,11 @@ html, body, #app {
 @media (max-width: 1199.98px) {
   .layout-footer {
     display: none;
+  }
+
+  /* no footer row to stand on: the account line stays at the end of the page */
+  body > .tx-account {
+    margin-top: 0;
   }
 }
 </style>

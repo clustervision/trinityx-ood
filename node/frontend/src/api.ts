@@ -113,7 +113,7 @@ function transformEditorFieldsDeep(payload: unknown, mode: 'encode' | 'decode'):
     if (EDITOR_FIELD_SET.has(key) && typeof value === 'string') {
       if (mode === 'encode') {
         const normalised = value.replace(/\r\n/g, '\n')
-        out[key] = normalised.trim() === '' ? b64EncodeUtf8(" ") : b64EncodeUtf8(normalised)
+        out[key] = normalised.trim() === '' ? '' : b64EncodeUtf8(normalised)
       } else {
         out[key] = safeDecodeIfPossible(value)
       }
@@ -125,8 +125,11 @@ function transformEditorFieldsDeep(payload: unknown, mode: 'encode' | 'decode'):
   return out
 }
 
-/** Empty string clears a node-level override in Luna (e.g. osimage → inherit from group). */
-const PRESERVE_EMPTY_STRING_KEYS = new Set(['osimage'])
+/**
+ * An empty string clears the node's own value in Luna, so it is sent. Not for these:
+ * Luna answers an emptied one back as the text "None".
+ */
+const OMIT_EMPTY_STRING_KEYS = new Set(['kerneloptions'])
 
 function omitEmptyStringsDeep(value: unknown): unknown {
   if (Array.isArray(value)) {
@@ -135,7 +138,7 @@ function omitEmptyStringsDeep(value: unknown): unknown {
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (typeof v === 'string' && v.trim() === '' && !PRESERVE_EMPTY_STRING_KEYS.has(k)) continue
+      if (typeof v === 'string' && v.trim() === '' && OMIT_EMPTY_STRING_KEYS.has(k)) continue
       out[k] = omitEmptyStringsDeep(v)
     }
     return out
