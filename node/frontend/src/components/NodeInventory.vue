@@ -357,7 +357,7 @@
             <li><strong>Clone Name</strong>: Name for the new node. It must be unique and must not be the same as the source node.</li>
             <li><strong>Copied values</strong>: Clone starts with values from the source node, then lets you adjust the new node before creating it.</li>
             <li><strong>Interfaces</strong>: Existing interface definitions are copied, but the GUI can prefill the next available IP address so the clone does not reuse the source node IP.</li>
-            <li><strong>MAC addresses</strong>: Review MAC address fields before cloning. Reusing a MAC address on two nodes can break provisioning, DHCP, or network identity.</li>
+            <li><strong>MAC addresses</strong>: The MAC address fields open empty. Enter the MAC addresses of the new node, or leave them empty. Reusing a MAC address on two nodes can break provisioning, DHCP, or network identity.</li>
             <li><strong>IP addresses</strong>: Review IP fields before cloning. The new node should not use the same IP addresses as the source node.</li>
             <li><strong>Clone Node</strong>: Creates the new Luna node using the source node and the adjusted clone fields.</li>
           </ul>

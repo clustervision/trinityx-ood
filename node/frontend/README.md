@@ -174,7 +174,7 @@ Responsibilities:
 - edit interface options
 - add or remove interface rows
 
-In clone mode, the component can prefill the next free IP address so that the cloned node does not reuse the source node IP.
+In clone mode, the component can prefill the next free IP address so that the cloned node does not reuse the source node IP. The form opens with empty MAC address fields, so the cloned node does not reuse the source node MAC addresses.
 
 ### `AddNodeModal.vue`
 
