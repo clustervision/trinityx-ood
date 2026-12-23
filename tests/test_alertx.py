@@ -664,3 +664,35 @@ def test_what_prometheus_answers_is_never_a_page_of_the_portal(client, monkeypat
     monkeypatch.setattr(app.requests, 'get', lambda url, **_: page)
     answer = client.get('/proxy', query_string={'url': 'http://localhost:9090/graph'})
     assert (answer.status_code, answer.mimetype) == (200, 'text/plain')
+
+
+def test_the_rules_and_the_hosts_of_the_overview_are_read_through_trixd(client, trixd):
+    """In Prometheus' own words, which the page reads; nothing asks Prometheus itself."""
+    alert = {'name': 'NodeDown', 'state': 'firing', 'labels': {'hostname': 'node001'}, 'starts_at': 'then', 'value': '1'}
+    rule = {'name': 'NodeDown', 'type': 'alerting', 'state': 'firing', 'labels': {'nhc': 'true'}, 'last_evaluation': 'now',
+            'evaluation_time': 0.1, 'keep_firing_for': 60}
+    prometheus = 'http://localhost:7071/api/v1/prometheus'
+    held = {f'{prometheus}/reported/rules': {'groups': [{'name': 'trinityx', 'rules': [{**rule, 'alerts': [alert]}]}]},
+            f'{prometheus}/reported/hostnames': {'count': 2, 'hostnames': ['node001', 'storage01']}}
+    trixd(lambda url: Answer(200, held[url]))
+    answer = client.get('/get_reported')
+    assert answer.status_code == 200
+    shown, = answer.get_json()['groups'][0]['rules']
+    assert (shown['state'], shown['lastEvaluation'], shown['keepFiringFor']) == ('firing', 'now', 60)
+    assert [(one['state'], one['activeAt'], one['labels']) for one in shown['alerts']] == [('firing', 'then', {'hostname': 'node001'})]
+    assert client.get('/get_hostnames').get_json()['hostnames'] == ['node001', 'storage01']
+    assert [url for _, url, _ in trixd.calls if 'prometheus' in url] == list(held)
+
+
+@pytest.mark.parametrize('route', ['/get_reported', '/get_hostnames'])
+def test_prometheus_away_is_trixds_reason_and_never_an_empty_overview(client, trixd, route):
+    trixd(Answer(502, {'message': 'Prometheus is not answering'}))
+    answer = client.get(route)
+    assert (answer.status_code, answer.get_json()) == (502, {'response': 'Prometheus is not answering'})
+
+
+def test_rules_answered_without_their_alerts_are_refused_and_not_shown_as_nothing_firing(client, trixd):
+    rule = {'name': 'NodeDown', 'state': 'firing', 'last_evaluation': 'now', 'evaluation_time': 0.1, 'keep_firing_for': 60}
+    trixd(Answer(200, {'groups': [{'name': 'trinityx', 'rules': [rule]}]}))
+    answer = client.get('/get_reported')
+    assert (answer.status_code, answer.get_json()) == (502, {'response': "trixd answered the rules without 'alerts'"})

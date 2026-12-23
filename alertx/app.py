@@ -240,6 +240,22 @@ def get_rules():
         return jsonify(configuration), 400
 
 
+@app.route('/get_reported', methods=['GET'])
+def get_reported():
+    """
+    The rules Prometheus evaluates, with their state and their alerts.
+    """
+    return jsonify(rest.Rest().get_reported()), 200
+
+
+@app.route('/get_hostnames', methods=['GET'])
+def get_hostnames():
+    """
+    The hosts the overview shows.
+    """
+    return jsonify(rest.Rest().get_hostnames()), 200
+
+
 @app.route('/save_nodes', methods=['POST'])
 def save_nodes():
     """

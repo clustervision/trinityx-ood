@@ -113,10 +113,6 @@ export default defineComponent({
       type: String,
       required: true,
     },
-    statusAPI: {
-      type: String,
-      required: true,
-    },
   },
 
   data() {
@@ -299,23 +295,18 @@ export default defineComponent({
     async fetchAlerts() {
       this.clearRows();
       this.updateShowSpinner(true);
+      this.noRowsPrometheus = '';
       let alert_groups = [];
       let alertData = false;
       try {
-        const proxyUrl = `${this.url}/proxy?url=${this.statusAPI}`;
-        const response = await axios.get(proxyUrl);
+        const response = await axios.get(`${this.url}/get_reported`);
         if (response.status === 200) {
-          alert_groups = response.data.data.groups;
+          alert_groups = response.data.groups;
           alert_groups = alert_groups.filter((group: { name: string; }) => group.name === "trinityx" || group.name === "service_trinityx" || group.name === "trinityx_hw");
         }
       } catch (error: unknown) {
-        if (error instanceof AxiosError) {
-          this.noRowsPrometheus = `<strong>[Prometheus Server] :: ${error.message}: CODE:${error.code} URL:${error.config?.url}</strong>`;
-        } else if (error instanceof Error) {
-          this.noRowsPrometheus = `<strong>[Prometheus Server] :: ${error.message}</strong>`;
-        }else {
-          this.noRowsPrometheus = `<strong>[Prometheus Server] :: ${error}</strong>`;
-        }
+        const reason = error instanceof AxiosError ? (error.response?.data?.response || error.message) : String(error);
+        this.noRowsPrometheus = `Could not read the rules through trixd:\n\t ${reason}`;
         this.noRowsTypePrometheus = 'danger';
       }
 
@@ -324,7 +315,7 @@ export default defineComponent({
           const alert_manager = await axios.get(`${this.url}/get_alerts`, { timeout: 15000 });
           if (alert_manager.data.source !== "alertmanager") {
             // trixd read Prometheus while Alertmanager is away: nothing can be silenced
-            this.noRowsAlertManager = `<strong>[Alert Manager] :: ${alert_manager.data.degraded || "Alertmanager is away."}\n\t Falling back to Prometheus data.</strong>`;
+            this.noRowsAlertManager = `[Alert Manager] :: ${alert_manager.data.degraded || "Alertmanager is away."}\n\t Falling back to Prometheus data.`;
             this.noRowsTypeAlertManager = 'warning';
           } else {
             alert_manager.data.alerts.forEach((alert: AlertManager) => {
@@ -332,10 +323,12 @@ export default defineComponent({
                 let alertsBelongs;
                 if (alert_groups.length !== 0){
                   const match = (alert_groups as Prometheus[]).flatMap(group => group.rules).find(rule => rule.name === alert.labels.alertname && rule.labels?.category === alert.labels.category);
-                  const { alerts, ...cleanRule } = match || {};
-                  const matchedAlerts = alerts?.filter(a => a.labels?.hostname === alert.labels.hostname);
-                  alertsBelongs =  matchedAlerts ?? [];
-                  ruleBelongs = [cleanRule];
+                  if (match) {
+                    const { alerts, ...cleanRule } = match;
+                    const matchedAlerts = alerts?.filter(a => a.labels?.hostname === alert.labels.hostname);
+                    alertsBelongs =  matchedAlerts ?? [];
+                    ruleBelongs = [cleanRule];
+                  }
                 }
                 if (String(alert.labels.disabled) === 'false' || alert.labels.disabled === undefined){
                   this.rows.push({
@@ -350,7 +343,8 @@ export default defineComponent({
                     exporter: alert.labels.exporter,
                     job: alert.labels.job,
                     rule: ruleBelongs as AlertRules[] || [],
-                    alerts: alertsBelongs as Alerts[] || [],
+                    // no rule found for it: the window shows the alert as Alertmanager holds it
+                    alerts: (alertsBelongs || [alert]) as Alerts[],
                   });
                   this.dataFrom = "Alert Manager";
                   this.sortRowsBySeverity();
@@ -359,14 +353,14 @@ export default defineComponent({
             this.noRowsAlertManager = '';
             this.noRowsTypeAlertManager = '';
             if (this.rows.length === 0){
-              this.noRowsAlertManager = `<strong>[Alert Manager] :: There is no alerts coming from Alert Manager, so falling back to Promethues Data to get the Alerts.</strong>`;
+              this.noRowsAlertManager = `[Alert Manager] :: There is no alerts coming from Alert Manager, so falling back to Promethues Data to get the Alerts.`;
               this.noRowsTypeAlertManager = 'info';
             } else { alertData = true; }
           }
         } catch (error: unknown) {
           const reason = error instanceof AxiosError ? (error.response?.data?.response || error.message) : String(error);
-          this.noRowsAlertManager = `<strong>[Alert Manager] :: Could not read the alerts through trixd: \n\t ${reason}`;
-          this.noRowsAlertManager += `\n\t Falling back to Prometheus data.</strong>`;
+          this.noRowsAlertManager = `[Alert Manager] :: Could not read the alerts through trixd: \n\t ${reason}`;
+          this.noRowsAlertManager += `\n\t Falling back to Prometheus data.`;
           this.noRowsTypeAlertManager = 'danger';
         }
     }
@@ -405,8 +399,7 @@ export default defineComponent({
             });
           });
         } else {
-          this.noRowsPrometheus = `<strong>[Prometheus Server] :: Could not read from Prometheus Server: URL: ${this.statusAPI}`;
-          this.noRowsPrometheus += `\n\t Please ensure Prometheus Server service is running and the port can be reached.</strong>`;
+          this.noRowsPrometheus = this.noRowsPrometheus || 'Prometheus has no TrinityX rules loaded.';
           this.noRowsTypePrometheus = 'danger';
           this.dataFrom = "";
         }
@@ -514,11 +507,11 @@ export default defineComponent({
   </div>
   </h4>
   <div v-if="noRowsAlertManager || dataFrom === 'Alert Manager'" :class="['alert', 'alert-'+noRowsTypeAlertManager, 'alert-dismissible']" role="alert">
-    <pre v-if="noRowsAlertManager" v-html="noRowsAlertManager" style="font-size: larger; margin-bottom: 0rem;"></pre>
+    <pre v-if="noRowsAlertManager" style="font-size: larger; margin-bottom: 0rem;"><strong>{{ noRowsAlertManager }}</strong></pre>
     <button v-if="noRowsAlertManager" type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
   </div>
   <div v-if="noRowsPrometheus && !rows.length" :class="['alert', 'alert-'+noRowsTypePrometheus, 'alert-dismissible']" role="alert">
-     <pre v-html="noRowsPrometheus" style="font-size: larger; margin-bottom: 0rem;"></pre>
+     <pre style="font-size: larger; margin-bottom: 0rem;"><strong>{{ noRowsPrometheus }}</strong></pre>
     <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
   </div>
   <div v-if="rows.length">

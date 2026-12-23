@@ -80,11 +80,6 @@ interface Overview {
   allAlerts: SpecificAlerts[];
 };
 
-interface NodeList {
-  metric: {hostname: string};
-  value: [string, string];
-};
-
 export default defineComponent({
   props: {
     isActive: {
@@ -94,14 +89,6 @@ export default defineComponent({
     },
     isModalOpen: Boolean,
     url: {
-      type: String,
-      required: true,
-    },
-    statusAPI: {
-      type: String,
-      required: true,
-    },
-    nodeListAPI: {
       type: String,
       required: true,
     },
@@ -178,35 +165,18 @@ watch: {
       this.noRowsPrometheus = '';
       this.updateShowSpinner(true);
       try {
-        const nodeList = `${this.url}/proxy?url=${this.nodeListAPI}`;
-        const nodeResponse = await axios.get(nodeList);
-        if (nodeResponse.status === 200) {
-          nodeResponse.data.data.result.forEach((node: NodeList) => {
-            const hostname = node.metric.hostname;
-            if (hostname !== undefined) {
-              this.overview.push({state: true, hostname: hostname, genericRules: null, services: null, hardware: null, other: null, ipmi: null, genericAlerts:[], servicesAlerts:[], hardwareAlerts:[], otherAlerts:[], allAlerts:[]});
-            }
-          });
-        } else {
-          this.noRowsPrometheus = `<strong>[Prometheus Server] :: Error fetching Nodes from ${this.nodeListAPI} Status: ${nodeResponse.status}.</strong>`;
-          console.error("Error fetching nodes:", nodeResponse.status, nodeResponse.data);
-        }
+        const nodeResponse = await axios.get(`${this.url}/get_hostnames`);
+        nodeResponse.data.hostnames.forEach((hostname: string) => {
+          this.overview.push({state: true, hostname: hostname, genericRules: null, services: null, hardware: null, other: null, ipmi: null, genericAlerts:[], servicesAlerts:[], hardwareAlerts:[], otherAlerts:[], allAlerts:[]});
+        });
       } catch (error: unknown) {
-        if (error instanceof AxiosError) {
-          this.noRowsPrometheus = `<strong>[Prometheus Server] :: Could not read from Prometheus Server: URL: ${this.statusAPI}`;
-          this.noRowsPrometheus += `\n\t Please ensure Prometheus Server service is running and the port can be reached.</strong>`;
-          this.noRowsTypePrometheus = 'danger';
-        } else if (error instanceof Error) {
-          this.noRowsPrometheus = `<strong>[Prometheus Server] :: ${error.message}</strong>`;
-        }else {
-          this.noRowsPrometheus = `<strong>[Prometheus Server] :: ${error}</strong>`;
-        }
+        const reason = error instanceof AxiosError ? (error.response?.data?.response || error.message) : String(error);
+        this.noRowsPrometheus = `Could not read the hosts through trixd:\n\t ${reason}`;
         this.noRowsTypePrometheus = 'danger';
       }
       if (!this.noRowsPrometheus){
         try {
-          const proxyUrl = `${this.url}/proxy?url=${this.statusAPI}`;
-          const response = await axios.get(proxyUrl);
+          const response = await axios.get(`${this.url}/get_reported`);
           if (response.status === 200) {
 
             this.controller_generic_alerts = [] as SpecificAlerts[];
@@ -214,7 +184,7 @@ watch: {
             this.controller_hardware_alerts = [] as SpecificAlerts[];
             this.controller_other_alerts = [] as SpecificAlerts[];
 
-            response.data.data.groups.forEach((group: Prometheus) => {
+            response.data.groups.forEach((group: Prometheus) => {
               if (group.name === "trinityx" || group.name === "service_trinityx" || group.name === "trinityx_hw") {
                 group.rules.forEach((rule) => {
                   if (rule.alerts && rule.alerts.length > 0) {
@@ -259,7 +229,7 @@ watch: {
               }
             });
 
-            response.data.data.groups.forEach((group: Prometheus) => {
+            response.data.groups.forEach((group: Prometheus) => {
               if (group.name === "trinityx" || group.name === "service_trinityx" || group.name === "trinityx_hw") {
                 group.rules.forEach((rule) => {
                   if (rule.alerts && rule.alerts.length > 0) {
@@ -327,25 +297,20 @@ watch: {
                   }
                 });
                 if (this.overview.length === 0) {
-                  this.noRowsPrometheus = `<strong>[Prometheus Server] :: There is only inactive alerts for TrinityX Group.</strong>`;
+                  this.noRowsPrometheus = `[Prometheus Server] :: There is only inactive alerts for TrinityX Group.`;
                 } 
               }
             });
 
           } else {
-            this.noRowsPrometheus = `<strong>[Prometheus Server] :: Error fetching Alerts from ${this.statusAPI} Status: ${response.status}.</strong>`;
+            this.noRowsPrometheus = `Could not read the rules through trixd: ${response.status}`;
             console.error("Error fetching rules:", response.status, response.data);
           }
         } catch (error: unknown) {
           // nodes without their alerts would all show as OK
           this.overview = [];
-          if (error instanceof AxiosError) {
-            this.noRowsPrometheus = `<strong>[Prometheus Server] :: ${error.message}: CODE:${error.code} URL:${error.config?.url}</strong>`;
-          } else if (error instanceof Error) {
-            this.noRowsPrometheus = `<strong>[Prometheus Server] :: ${error.message}</strong>`;
-          }else {
-            this.noRowsPrometheus = `<strong>[Prometheus Server] :: ${error}</strong>`;
-          }
+          const reason = error instanceof AxiosError ? (error.response?.data?.response || error.message) : String(error);
+          this.noRowsPrometheus = `Could not read the rules through trixd:\n\t ${reason}`;
           this.noRowsTypePrometheus = 'danger';
         }
     }
@@ -452,7 +417,7 @@ watch: {
   </h4>
 
   <div v-if="noRowsPrometheus && !overview.length" :class="['alert', 'alert-'+noRowsTypePrometheus, 'alert-dismissible']" role="alert">
-     <pre v-html="noRowsPrometheus" style="font-size: larger; margin-bottom: 0rem;"></pre>
+     <pre style="font-size: larger; margin-bottom: 0rem;"><strong>{{ noRowsPrometheus }}</strong></pre>
     <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
   </div>
   <div :class="showContainerClass ? 'container-xxl flex-grow-1 container-p-y' : ''">

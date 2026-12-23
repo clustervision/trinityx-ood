@@ -127,7 +127,7 @@ onUnmounted(() => {
       <div class="modal-dialog modal-xl">
         <div class="modal-content">
           <div class="modal-header">
-            <h5 class="modal-title" id="modalLabel">Alert Rule <span style="color: blue;"><i>{{ props.rule[0].name }}</i></span></h5>
+            <h5 class="modal-title" id="modalLabel">Alert Rule <span style="color: blue;"><i>{{ props.rule[0]?.name || props.alerts[0]?.labels.alertname }}</i></span></h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           </div>
           <div class="modal-body">
@@ -155,6 +155,11 @@ onUnmounted(() => {
             </table>
             <table class="table table-striped table-bordered">
               <tbody>
+                <tr v-if="!props.rule[0]">
+                  <td><strong>Rule</strong></td>
+                  <td>Prometheus reports no TrinityX rule holding this alert.</td>
+                </tr>
+                <template v-if="props.rule[0]">
                 <tr>
                   <td><strong>Rule Name</strong></td>
                   <td>{{ props.rule[0].name }}</td>
@@ -199,10 +204,12 @@ onUnmounted(() => {
                   <td><strong>Evaluation Duration</strong></td>
                   <td>{{ props.rule[0].duration }}</td>
                 </tr>
+                </template>
                 <tr>
                   <td><strong>First Occurrence</strong></td>
                   <td>{{ props.first_occurrence }}</td>
                 </tr>
+                <template v-if="props.rule[0]">
                 <tr>
                   <td><strong>Last Evaluation</strong></td>
                   <td>{{ parseTimestamp(props.rule[0].lastEvaluation) }}</td>
@@ -211,6 +218,7 @@ onUnmounted(() => {
                   <td><strong>Keep Firing For</strong></td>
                   <td>{{ props.rule[0].keepFiringFor }}</td>
                 </tr>
+                </template>
 
               </tbody>
             </table>
