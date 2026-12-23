@@ -157,7 +157,7 @@ const getComputedDisabled = (status: boolean | undefined) => computed({
                     <input type="hidden" :id="`service_group_name_${groupsIndex + 1}`" :value="`${groups.name}`" />
                     <input type="hidden" :id="`service_rule_name_${index + 1}`" :value="`${row.alert}`" />
                     <input type="hidden" :id="`service_rule_description_${index + 1}`" :value="`${row.annotations.description}`" />
-                    <input type="hidden" :id="`service_rule_for_${index + 1}`" :value="`${row.for}`" />
+                    <input type="hidden" :id="`service_rule_for_${index + 1}`" :value="`${row.for || null}`" />
                     <input type="hidden" :id="`service_rule_editor_${index + 1}`" :value="`${row.expr}`" />
                     <input type="hidden" :id="`service_rule_category_${index + 1}`" :value="`${row.labels.category}`" />
                   </td>
