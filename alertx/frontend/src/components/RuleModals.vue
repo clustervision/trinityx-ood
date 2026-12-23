@@ -84,7 +84,7 @@ watch(
 // The add window has no row that changes: it starts empty again once a rule was added
 watch(
   () => props.configuration?.groups?.[0]?.rules?.length,
-  () => { if (props.index === 0) { show(props.row); } }
+  (now, before) => { if (props.index === 0 && before !== undefined && (now ?? 0) > before) { show(props.row); } }
 );
 
 
