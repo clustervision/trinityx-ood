@@ -209,6 +209,9 @@ let ServiceContent = JSON.stringify({}, null, 2);
         } else {
           toastMessage.value = 'An unknown error occurred.';
         }
+        // What the page still shows may be older than what is held, and may not be saved over it
+        generic_config.groups = [];
+        service_config.groups = [];
         Toast(`ERROR :: While Getting Rules ${toastMessage.value}`, "bg-danger");
       }
       return configuration;
