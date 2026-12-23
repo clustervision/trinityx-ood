@@ -16,8 +16,6 @@ import FooterBar from '@/views/FooterBar.vue';
 import { Modal } from 'bootstrap';
 
 const promQLurl = ref(window.PROMQL_URL || import.meta.env.VITE_PROMQL_URL);
-const statusAPI = promQLurl.value+'/api/v1/rules';
-const nodeListAPI = promQLurl.value+'/api/v1/query?query=max+by%28hostname%29+%28up%29';
 const GenericRulesFile = "/trinity/local/etc/prometheus_server/rules/trix.generic.rules";
 const ServiceRulesFile = "/trinity/local/etc/prometheus_server/rules/trix.service.rules";
 
@@ -190,11 +188,17 @@ const generic_config = reactive<Configuration>({ groups: [] });
 const service_config = reactive<Configuration>({ groups: [] });
 let GenericContent = JSON.stringify({}, null, 2);
 let ServiceContent = JSON.stringify({}, null, 2);
+// Set while the last read failed: the page may be older than what is held, and may not be saved over it
+const rulesUnread = ref(false);
+let lastRead = 0;
 
 
     async function fetchRules() {
+      const read = ++lastRead;
       try {
         const response = await axios.get(url + '/get_rules');
+        // a read that ends after a newer one was started tells nothing about what is held now
+        if (read !== lastRead) { return configuration; }
         configuration =  reactive(response.data);
         Object.assign(configuration, response.data);
         const generic = splitConfiguration('generic');
@@ -203,12 +207,15 @@ let ServiceContent = JSON.stringify({}, null, 2);
         Object.assign(service_config, service);
         GenericContent = JSON.stringify(generic_config, null, 2);
         ServiceContent = JSON.stringify(service_config, null, 2);
+        rulesUnread.value = false;
       } catch (error: unknown) {
+        if (read !== lastRead) { return configuration; }
         if (axios.isAxiosError(error)) {
           toastMessage.value = error.response?.data.response || error.message;
         } else {
           toastMessage.value = 'An unknown error occurred.';
         }
+        rulesUnread.value = true;
         Toast(`ERROR :: While Getting Rules ${toastMessage.value}`, "bg-danger");
       }
       return configuration;
@@ -321,6 +328,15 @@ let ServiceContent = JSON.stringify({}, null, 2);
     }
 
     async function save_configuration(configType:string, newContent: unknown, modalID: string) {
+      if (rulesUnread.value) {
+        Toast('The alert rules could not be read, so nothing was saved. Read them again first, with the button at the top of the page.', 'bg-danger');
+        return;
+      }
+      // The rules were never read, so a save would replace them with what the page has: nothing
+      if (generic_config.groups.length === 0) {
+        Toast('The alert rules could not be read, so nothing was saved. Reload the page.', 'bg-danger');
+        return;
+      }
       let content: unknown;
       if (typeof newContent === 'object'){
         newContent = toRaw(newContent);
@@ -444,6 +460,10 @@ let ServiceContent = JSON.stringify({}, null, 2);
         </div>
 
         <div class="col-xl-12">
+        <div v-if="rulesUnread" class="alert alert-danger d-flex justify-content-between align-items-center" role="alert">
+          <span>The alert rules could not be read: nothing is saved until they are. Reading them again also resets a rule or a configuration that was being edited.</span>
+          <button type="button" class="btn btn-sm btn-danger text-nowrap ms-3" @click="fetchRules()">Read again</button>
+        </div>
         <div class="nav-align-top mb-6">
           <ul class="nav nav-pills mb-4 nav-fill tab-bar" role="tablist">
             <li class="nav-item mb-1 mb-sm-0" role="presentation">
@@ -475,10 +495,10 @@ let ServiceContent = JSON.stringify({}, null, 2);
           </ul>
           <div class="tab-content">
             <div class="tab-pane fade active show" id="tab-overview" role="tabpanel">
-              <TabOverview :isActive="activeTab === 'overview'" :isModalOpen="isModalOpen" :url = "url" :statusAPI = "statusAPI" :nodeListAPI = "nodeListAPI" @update:showSpinner="updateShowSpinner" />
+              <TabOverview :isActive="activeTab === 'overview'" :isModalOpen="isModalOpen" :url = "url" @update:showSpinner="updateShowSpinner" />
             </div>
             <div class="tab-pane fade" id="tab-alerts" role="tabpanel">
-              <TabStatus :isActive="activeTab === 'alerts'" :isModalOpen="isModalOpen" :url = "url" :statusAPI = "statusAPI" @update:showSpinner="updateShowSpinner" />
+              <TabStatus :isActive="activeTab === 'alerts'" :isModalOpen="isModalOpen" :url = "url" @update:showSpinner="updateShowSpinner" />
             </div>
             <div class="tab-pane fade" id="tab-rules" role="tabpanel">
               <TabConfiguration

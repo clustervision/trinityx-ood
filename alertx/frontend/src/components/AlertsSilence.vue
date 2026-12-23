@@ -71,7 +71,7 @@ async function applySilence() {
     const payload = { matchers, comment: comment.value || "Silence for maintenance", ...ending };
     try {
       const response = await axios.post(`${props.url}/save_silence`, payload);
-      const message = `Alert ${alert.alert} silenced by <strong>${response.data.created_by}</strong>. Silence ID: <strong>${response.data.silence_id}</strong>`;
+      const message = `Alert ${alert.alert} silenced by ${response.data.created_by}. Silence ID: ${response.data.silence_id}`;
       emit('silence-message', message);
     } catch (error: any) {
       errorMessage.value.push(`Alert ${alert.alert} was not silenced: ${error.response?.data?.response || error.message}`);
@@ -137,7 +137,7 @@ onUnmounted(() => {
           </div>
           <div class="modal-body">
 
-            <div v-for="(msg, index) in errorMessage" :key="index" class="alert alert-danger" role="alert" v-html="msg"></div>
+            <div v-for="(msg, index) in errorMessage" :key="index" class="alert alert-danger" role="alert">{{ msg }}</div>
             <form>
               <div class="row g-3 mb-4">
 
