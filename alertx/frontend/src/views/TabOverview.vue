@@ -175,6 +175,7 @@ watch: {
   methods: {
     async fetchOverview() {
       this.overview = [] as Overview[];
+      this.noRowsPrometheus = '';
       this.updateShowSpinner(true);
       try {
         const nodeList = `${this.url}/proxy?url=${this.nodeListAPI}`;
@@ -336,6 +337,8 @@ watch: {
             console.error("Error fetching rules:", response.status, response.data);
           }
         } catch (error: unknown) {
+          // nodes without their alerts would all show as OK
+          this.overview = [];
           if (error instanceof AxiosError) {
             this.noRowsPrometheus = `<strong>[Prometheus Server] :: ${error.message}: CODE:${error.code} URL:${error.config?.url}</strong>`;
           } else if (error instanceof Error) {

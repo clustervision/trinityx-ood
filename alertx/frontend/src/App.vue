@@ -321,6 +321,11 @@ let ServiceContent = JSON.stringify({}, null, 2);
     }
 
     async function save_configuration(configType:string, newContent: unknown, modalID: string) {
+      // The rules were never read, so a save would replace them with what the page has: nothing
+      if (generic_config.groups.length === 0) {
+        Toast('The alert rules could not be read, so nothing was saved. Reload the page.', 'bg-danger');
+        return;
+      }
       let content: unknown;
       if (typeof newContent === 'object'){
         newContent = toRaw(newContent);
