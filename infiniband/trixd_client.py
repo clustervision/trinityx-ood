@@ -41,6 +41,7 @@ import socket
 import stat
 from configparser import Error as IniError
 from configparser import RawConfigParser
+from urllib.parse import urlsplit
 
 import jwt
 import requests
@@ -54,6 +55,7 @@ from constant import (
 
 PEERCRED, PERSON, CONFIG, LOGIN = 'peercred', 'person', 'config', 'login'
 NOT_LOGGED_IN = 'You are not logged in to trixd'
+ELSEWHERE = 'This login was not sent from this page, so it was refused. Log in here.'
 NEEDS_TRIXD = 'This app needs trixd, and trixd did not answer. Start trixd on the controller and try again.'
 API = '/api/v1'
 SIGN_IN = f'{API}/auth/token'
@@ -518,6 +520,20 @@ def _form(title: str, where: dict, why: str, username: str = '') -> str:
                                   tried=tried(where))
 
 
+def _from_elsewhere(request) -> bool:
+    """
+    Whether another site made the browser send this post. A browser says so itself, or else
+    names the site, which is compared with the host it asked; a post with neither passes.
+    """
+    site = request.headers.get('Sec-Fetch-Site')
+    if site:
+        return site != 'same-origin'
+    origin = request.headers.get('Origin')
+    # the portal's Apache may ask the tile as localhost, and forwards the host the browser asked
+    asked = request.headers.get('X-Forwarded-Host', request.host).split(',')[-1].strip()
+    return bool(origin) and urlsplit(origin).netloc.lower() != asked.lower()
+
+
 def login_page(request, title: str):
     """
     The tile's password prompt: the form, and on a post the login itself, which goes back
@@ -526,6 +542,8 @@ def login_page(request, title: str):
     where = place()
     if request.method != 'POST':
         return _form(title, where, '')
+    if _from_elsewhere(request):
+        return _form(title, where, ELSEWHERE), 403
     username = request.form.get('username', '').strip()
     if not where['file']:
         where = _typed(request.form.get('endpoint'))

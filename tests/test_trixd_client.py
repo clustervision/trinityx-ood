@@ -365,6 +365,91 @@ def test_an_address_typed_at_the_prompt(files):
     assert trixd_client._typed('http://ctl:7071')['protocol'] == 'https'
 
 
+# ── a login another site sends ──────────────────────────────────────────
+
+PORTAL = 'https://portal.cluster:8080'
+
+
+@pytest.fixture
+def prompt(files, monkeypatch):
+    """A tile with the password prompt only, and every sign-in it sends to trixd."""
+    import flask
+    tile = flask.Flask(__name__)
+    tile.add_url_rule('/login', 'trixd_login', lambda: trixd_client.login_page(flask.request, 'Slurm'),
+                      methods=['GET', 'POST'])
+    client = tile.test_client()
+    client.signed = []
+    monkeypatch.setattr(trixd_client, 'sign_in', lambda base, verify, username, password:
+                        client.signed.append((base, username)) or a_token(600, username))
+    return client
+
+
+def post_login(prompt, headers: dict, base: str = PORTAL, name: str = 'mallory'):
+    return prompt.post('/login', base_url=base, headers=headers,
+                       data={'username': name, 'password': 'a long passphrase', 'endpoint': 'elsewhere:7071'})
+
+
+ELSEWHERE = [
+    {'Origin': 'https://elsewhere.example'},
+    {'Origin': 'null'},
+    # another service on the portal's own host is another site
+    {'Origin': 'https://portal.cluster:3000'},
+    {'Origin': 'https://portal.cluster'},
+    {'Sec-Fetch-Site': 'cross-site'},
+    {'Sec-Fetch-Site': 'same-site'},
+    {'Sec-Fetch-Site': 'none'},
+    {'Sec-Fetch-Site': 'cross-site', 'Origin': PORTAL},
+    {'Origin': 'https://elsewhere.example', 'X-Forwarded-Host': 'portal.cluster:8080'},
+    {'Origin': 'https://elsewhere.example', 'X-Forwarded-Host': 'elsewhere.example, portal.cluster:8080'},
+]
+
+
+@pytest.mark.parametrize('headers', ELSEWHERE, ids=[' '.join(sent.values()) for sent in ELSEWHERE])
+def test_a_login_another_site_sends_is_refused_before_anything_is_sent_or_written(files, prompt, headers):
+    answer = post_login(prompt, headers)
+    assert answer.status_code == 403
+    assert prompt.signed == []
+    assert not os.path.exists(files['person']) and not os.path.exists(files['token'])
+    page = answer.get_data(as_text=True)
+    assert 'This login was not sent from this page, so it was refused. Log in here.' in page
+    assert 'name="password"' in page
+
+
+def test_a_login_another_site_sends_does_not_change_whose_login_the_person_holds(files, prompt):
+    write_ini(files['person'], 'controller:7071', username='carol')
+    before = files['person'].read_text(encoding='utf-8')
+    answer = post_login(prompt, {'Origin': 'https://elsewhere.example'})
+    assert answer.status_code == 403
+    assert prompt.signed == []
+    assert files['person'].read_text(encoding='utf-8') == before
+    assert not os.path.exists(files['token'])
+
+
+FROM_THE_PAGE = [
+    (PORTAL, {'Origin': PORTAL}),
+    (PORTAL, {'Origin': 'HTTPS://Portal.Cluster:8080'}),
+    (PORTAL, {'Sec-Fetch-Site': 'same-origin', 'Origin': PORTAL}),
+    # a page that sends no referrer has its own posts named null
+    (PORTAL, {'Sec-Fetch-Site': 'same-origin', 'Origin': 'null'}),
+    ('https://portal.cluster', {'Origin': 'https://portal.cluster'}),
+    ('https://[fd00::1]:8080', {'Origin': 'https://[fd00::1]:8080'}),
+    # the portal's Apache asking the tile as localhost
+    ('http://localhost', {'Origin': PORTAL, 'X-Forwarded-Host': 'portal.cluster:8080'}),
+    # not a browser of today: a script, or a browser that names no site
+    (PORTAL, {}),
+]
+
+
+@pytest.mark.parametrize('base, headers', FROM_THE_PAGE,
+                         ids=[f"{base} {' '.join(sent.values())}" for base, sent in FROM_THE_PAGE])
+def test_a_login_from_the_page_itself_is_taken_with_the_address_typed(files, prompt, base, headers):
+    answer = post_login(prompt, headers, base, name='carol')
+    assert answer.status_code == 302
+    assert prompt.signed == [('https://elsewhere:7071/api/v1', 'carol')]
+    ini = files['person'].read_text(encoding='utf-8')
+    assert 'username = carol' in ini and 'endpoint = elsewhere:7071' in ini
+
+
 # ── trixd busy, or not answering ────────────────────────────────────────
 
 @pytest.fixture
