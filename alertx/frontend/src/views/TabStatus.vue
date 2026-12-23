@@ -494,7 +494,7 @@ export default defineComponent({
 </style>
 
 <template>
-  <div v-for="(msg, index) in silenceMessages" :key="index" class="alert alert-primary" role="alert" v-html="msg"></div>
+  <div v-for="(msg, index) in silenceMessages" :key="index" class="alert alert-primary" role="alert">{{ msg }}</div>
   <AlertsSilence v-if="dataFrom === 'Alert Manager'" :alerts="selectedRows" :url="url" modalId="silenceAlerts" @silence-message="handleSilenceMessage" @modal-open="stopAutoReload" @modal-close="startAutoReload" />
   <SilencesList :url="url" modalId="silencesList" @modal-open="stopAutoReload" @modal-close="startAutoReload" />
   <h4 class="fw-bold py-3 mb-4">
@@ -551,7 +551,7 @@ export default defineComponent({
           <td><span class="badge me-1" :class="{'bg-label-info': row.severity === 'info', 'bg-label-warning': row.severity === 'warning', 'bg-label-danger': row.severity === 'danger', 'bg-label-dark': row.severity === 'critical' }" >{{ row.severity }}</span></td>
           <td><span class="badge me-1" :class="{'bg-label-primary': row.nhc === true, 'bg-label-warning': row.nhc === false || row.nhc === undefined }" >{{ row.nhc === true ? true : false }}</span></td>
           <td>{{ row.eventTime }}</td>
-          <td v-html="row.hostname"></td>
+          <td>{{ row.hostname }}</td>
           <td>{{ row.exporter }}</td>
           <td>{{ row.job }}</td>
         </tr>
