@@ -214,7 +214,7 @@ watch: {
             this.controller_other_alerts = [] as SpecificAlerts[];
 
             response.data.data.groups.forEach((group: Prometheus) => {
-              if (group.name === "trinityx" || group.name === "trinityx_hw") {
+              if (group.name === "trinityx" || group.name === "service_trinityx" || group.name === "trinityx_hw") {
                 group.rules.forEach((rule) => {
                   if (rule.alerts && rule.alerts.length > 0) {
                     rule.alerts.forEach((alert : SpecificAlerts) => {
@@ -259,7 +259,7 @@ watch: {
             });
 
             response.data.data.groups.forEach((group: Prometheus) => {
-              if (group.name === "trinityx" || group.name === "trinityx_hw") {
+              if (group.name === "trinityx" || group.name === "service_trinityx" || group.name === "trinityx_hw") {
                 group.rules.forEach((rule) => {
                   if (rule.alerts && rule.alerts.length > 0) {
                     rule.alerts.forEach((alert : SpecificAlerts) => {
