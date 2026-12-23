@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, reactive, toRaw, watch } from 'vue';
+import { ref, computed, reactive, watch } from 'vue';
 import CodeMirrorEditor from '@/components/CodeMirrorEditor.vue';
 import PromQLEditor from './PromQLEditor.vue';
 import jsyaml from 'js-yaml';
@@ -52,31 +52,25 @@ const props = defineProps({
 
 const new_config = props.configuration;
 
-// Centralized state for rule data
-const ruleData = reactive({
-  alert: props.row.alert,
-  annotations: { description: props.row.annotations.description },
-  expr: props.row.expr,
-  for: props.row.for || '',
+// The whole rule, so that a save keeps the labels, annotations and fields the form does not show
+const editable = (row: Row) => ({
+  ...row,
+  annotations: { ...row.annotations },
+  for: row.for || '',
   labels: {
+    ...row.labels,
     category: props.configType === 'generic' ? 'generic' : 'service',
-    disabled: props.row.labels.disabled || false,
-    nhc: props.row.labels.nhc,
-    severity: props.row.labels.severity
+    disabled: row.labels.disabled || false
   },
 });
+
+// Centralized state for rule data
+const ruleData = reactive(editable(props.row));
 
 watch(
   () => props.row,
   (newRow) => {
-    ruleData.alert = newRow.alert;
-    ruleData.annotations.description = newRow.annotations.description;
-    ruleData.expr = newRow.expr;
-    ruleData.for = newRow.for || '';
-    ruleData.labels.disabled = newRow.labels.disabled || false;
-    ruleData.labels.nhc = newRow.labels.nhc;
-    ruleData.labels.category = newRow.labels.category || props.index === 0 ? (props.configType === 'generic' ? 'generic' : 'service') : props.row.labels.category;
-    ruleData.labels.severity = newRow.labels.severity;
+    Object.assign(ruleData, editable(newRow));
   },
   { deep: true, immediate: true } // Ensure deep watching and immediate reaction
 );
@@ -153,7 +147,8 @@ function update_configuration(count: number) {
 
   if (error === false){
     if (ruleData.for === ""){ ruleData.for = "null"; }
-    const rule = toRaw(ruleData);
+    // a copy: the form follows the row, and would follow itself without end
+    const rule = JSON.parse(JSON.stringify(ruleData));
     if (count === 0){
       const add_rule_config = JSON.parse(JSON.stringify(props.configuration));
       if (add_rule_config?.groups?.[0]?.rules) {

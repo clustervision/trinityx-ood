@@ -306,7 +306,7 @@ export default defineComponent({
         const response = await axios.get(proxyUrl);
         if (response.status === 200) {
           alert_groups = response.data.data.groups;
-          alert_groups = alert_groups.filter((group: { name: string; }) => group.name === "trinityx" || group.name === "trinityx_hw");
+          alert_groups = alert_groups.filter((group: { name: string; }) => group.name === "trinityx" || group.name === "service_trinityx" || group.name === "trinityx_hw");
         }
       } catch (error: unknown) {
         if (error instanceof AxiosError) {
