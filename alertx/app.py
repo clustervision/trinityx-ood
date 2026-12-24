@@ -324,7 +324,7 @@ def relabel_events(client, labels: dict, nodes: list):
 
 
 # what a silence may carry from the page: who made it is the token's, never the page's
-SILENCE_KEYS = ('matchers', 'comment', 'duration', 'ends_at')
+SILENCE_KEYS = ('matchers', 'comment', 'duration', 'ends_at', 'starts_at')
 
 
 def alertmanager(method: str, path: str, body: dict = None, query: dict = None):

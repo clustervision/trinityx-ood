@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from "vue";
 import axios from 'axios';
 import { Modal } from 'bootstrap';
 
+const startAt = ref('');
 const endAt = ref('');
 const comment = ref('');
 const errorMessage = ref<string[]>([]);
@@ -41,7 +42,17 @@ function validateDays(event: Event) {
 
 async function applySilence() {
   errorMessage.value = [];
-  // trixd starts every silence now; it ends after a duration or at a given time
+  // trixd starts a silence now unless starts_at plans it ahead, and refuses a start in the past itself
+  const starting: { starts_at?: string } = {};
+  if (startAt.value !== '') {
+    const startDate = new Date(startAt.value);
+    if (isNaN(startDate.getTime())) {
+      errorMessage.value.push(`Start time is not a date and time.`);
+      return;
+    }
+    starting.starts_at = startDate.toISOString();
+  }
+  // it ends after a duration, counted from its start, or at a given time
   const ending: { duration?: string; ends_at?: string } = {};
   if (useDateTime.value === 'false') {
     const total = days.value * 1440 + hours.value * 60 + minutes.value;
@@ -56,8 +67,8 @@ async function applySilence() {
       errorMessage.value.push(`End time is required.`);
       return;
     }
-    if (endDate <= new Date()) {
-      errorMessage.value.push(`End time must be in the future.`);
+    if (endDate <= new Date(starting.starts_at || Date.now())) {
+      errorMessage.value.push(starting.starts_at ? `End time must be after the start time.` : `End time must be in the future.`);
       return;
     }
     ending.ends_at = endDate.toISOString();
@@ -68,10 +79,11 @@ async function applySilence() {
     if (alert.hostname) {
       matchers.push({ label: "hostname", value: alert.hostname });
     }
-    const payload = { matchers, comment: comment.value || "Silence for maintenance", ...ending };
+    const payload = { matchers, comment: comment.value || "Silence for maintenance", ...starting, ...ending };
     try {
       const response = await axios.post(`${props.url}/save_silence`, payload);
-      const message = `Alert ${alert.alert} silenced by ${response.data.created_by}. Silence ID: ${response.data.silence_id}`;
+      const done = starting.starts_at ? `will be silenced from ${new Date(response.data.starts_at).toLocaleString()}` : 'silenced';
+      const message = `Alert ${alert.alert} ${done} by ${response.data.created_by}. Silence ID: ${response.data.silence_id}`;
       emit('silence-message', message);
     } catch (error: any) {
       errorMessage.value.push(`Alert ${alert.alert} was not silenced: ${error.response?.data?.response || error.message}`);
@@ -99,6 +111,7 @@ onMounted(() => {
     modalElement.addEventListener("shown.bs.modal", () => emit("modal-open"));
     modalElement.addEventListener("hidden.bs.modal", () => {
       emit("modal-close");
+      startAt.value = '';
       endAt.value = '';
       comment.value = '';
       errorMessage.value = [];
@@ -140,6 +153,12 @@ onUnmounted(() => {
             <div v-for="(msg, index) in errorMessage" :key="index" class="alert alert-danger" role="alert">{{ msg }}</div>
             <form>
               <div class="row g-3 mb-4">
+
+                <div class="col-md-6">
+                  <label for="startAt" class="form-label">Start Time</label>
+                  <input type="datetime-local" class="form-control" id="startAt" v-model="startAt" aria-describedby="startAtHelp">
+                  <div id="startAtHelp" class="form-text">Optional. Leave empty to start now.</div>
+                </div>
 
                 <div class="col-12 p-3 rounded border silent-choose">
                   <label class="form-label d-block">Silent Until</label>
