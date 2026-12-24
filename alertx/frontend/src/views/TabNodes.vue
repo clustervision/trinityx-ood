@@ -744,7 +744,6 @@ export default {
     let nodeEventSource: EventSource | null = null;
 
     const apiBaseUrl = computed(() => props.url.replace(/\/$/, ""));
-    const promBaseUrl = computed(() => props.promQLurl.replace(/\/$/, ""));
 
     function Toast(message: string, toastClassName: string) {
       toastQueue.value.push({ message, toastClassName });
@@ -919,9 +918,7 @@ export default {
       inventory.value = [];
       hardware_message.value = `Loading Hardware Inventory for ${hostname}...`;
 
-      const query = `lshw_device{hostname=~"${hostname}", id=~"cpu|display|network|disk|bank:.*"}`;
-      const prometheusURL = `${promBaseUrl.value}/api/v1/query?query=${encodeURIComponent(query)}`;
-      const inventoryURL = `${apiBaseUrl.value}/proxy?url=${encodeURIComponent(prometheusURL)}`;
+      const inventoryURL = `${apiBaseUrl.value}/get_inventory/${encodeURIComponent(hostname)}`;
 
       try {
         const response = await axios.get(inventoryURL);
@@ -963,7 +960,7 @@ export default {
         }
 
         console.error("Error fetching Hardware Inventory:", error);
-        hardware_message.value = `Failed to fetch Hardware Inventory for ${hostname}: ${error}`;
+        hardware_message.value = `Failed to fetch Hardware Inventory for ${hostname}: ${reason(error)}`;
       }
     };
 

@@ -29,6 +29,7 @@ __email__       = "sumit.sharma@clustervision.com"
 __status__      = "Development"
 
 
+from urllib.parse import quote
 import requests
 from requests import Session
 from requests.adapters import HTTPAdapter
@@ -209,6 +210,19 @@ class Rest():
         The hosts Prometheus scrapes, which are the rows of the overview.
         """
         return self.alertmanager_call('get', 'reported/hostnames', plugin=self.prometheus)
+
+
+    def get_inventory(self, node: str) -> dict:
+        """
+        The hardware Prometheus holds for one node, in the words of Prometheus itself,
+        which the page reads.
+        """
+        held = self.alertmanager_call('get', f'reported/hardware/{quote(node, safe="")}', plugin=self.prometheus)
+        try:
+            return {'data': {'result': [{'metric': part} for part in held['components']]}}
+        except KeyError as missing:
+            # shown as an empty list it would read as a node without hardware
+            raise trixd_client.Declined(f'trixd answered the hardware without {missing}', 502) from missing
 
 
     def get_luna_nodes(self):
