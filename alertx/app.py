@@ -256,6 +256,14 @@ def get_hostnames():
     return jsonify(rest.Rest().get_hostnames()), 200
 
 
+@app.route('/get_inventory/<string:node>', methods=['GET'])
+def get_inventory(node: str):
+    """
+    The hardware inventory of one node.
+    """
+    return jsonify(rest.Rest().get_inventory(node)), 200
+
+
 @app.route('/save_nodes', methods=['POST'])
 def save_nodes():
     """

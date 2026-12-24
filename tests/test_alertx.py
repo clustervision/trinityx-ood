@@ -696,3 +696,28 @@ def test_rules_answered_without_their_alerts_are_refused_and_not_shown_as_nothin
     trixd(Answer(200, {'groups': [{'name': 'trinityx', 'rules': [rule]}]}))
     answer = client.get('/get_reported')
     assert (answer.status_code, answer.get_json()) == (502, {'response': "trixd answered the rules without 'alerts'"})
+
+
+@pytest.mark.parametrize('asked, sent', [('node001.cluster', 'node001.cluster'), ('no%3Fde%2301', 'no%3Fde%2301')])
+def test_the_hardware_of_one_node_is_read_through_trixd(client, trixd, asked, sent):
+    """In Prometheus' own words, which the page reads; the name stays one part of trixd's path."""
+    parts = [{'id': 'cpu:0', 'class': 'processor', 'hostname': 'node001.cluster'}, {'id': 'bank:0', 'slot': 'DIMM_A1'}]
+    trixd(Answer(200, {'count': 2, 'components': parts}))
+    answer = client.get(f'/get_inventory/{asked}')
+    assert answer.status_code == 200
+    assert answer.get_json() == {'data': {'result': [{'metric': part} for part in parts]}}
+    assert [(method, url) for method, url, _ in trixd.calls] == [
+        ('get', f'http://localhost:7071/api/v1/prometheus/reported/hardware/{sent}')]
+
+
+@pytest.mark.parametrize('status, said', [(502, 'Prometheus is not answering'), (403, 'this needs reader; you hold none')])
+def test_what_trixd_refuses_on_the_hardware_reaches_the_page_with_its_status(client, trixd, status, said):
+    trixd(Answer(status, {'message': said}))
+    answer = client.get('/get_inventory/node001.cluster')
+    assert (answer.status_code, answer.get_json()) == (status, {'response': said})
+
+
+def test_hardware_answered_without_its_parts_is_refused_and_not_shown_as_a_node_without_any(client, trixd):
+    trixd(Answer(200, {'count': 2}))
+    answer = client.get('/get_inventory/node001.cluster')
+    assert (answer.status_code, answer.get_json()) == (502, {'response': "trixd answered the hardware without 'components'"})
