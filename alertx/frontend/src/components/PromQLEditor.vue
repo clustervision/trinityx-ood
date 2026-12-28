@@ -17,10 +17,6 @@ const props = defineProps({
     type: String,
     required: true,
   },
-  promQLurl: {
-    type: String,
-    required: true,
-  },
   editorId: {
     type: String,
     required: true,
@@ -52,8 +48,12 @@ onMounted(() => {
       remote: {
         httpErrorHandler: (error: string) => console.error(error),
         httpMethod: 'GET',
-        // url: props.promQLurl,
-        url: `${props.url}/proxy?url=${props.promQLurl}`,
+        url: props.url,
+        apiPrefix: '/promql',
+        // trixd gives label names and values; what else the client asks is answered here as nothing
+        fetchFn: (input: RequestInfo, init?: RequestInit) => /\/promql\/(series|metadata)/.test(String(input))
+          ? Promise.resolve(new Response('{"status":"success","data":[]}'))
+          : fetch(input, init),
       },
     });
 

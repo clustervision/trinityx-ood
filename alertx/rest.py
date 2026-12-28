@@ -225,6 +225,44 @@ class Rest():
             raise trixd_client.Declined(f'trixd answered the hardware without {missing}', 502) from missing
 
 
+    def get_labels(self) -> list:
+        """
+        The label names Prometheus holds, which the rule editor completes from.
+        """
+        held = self.alertmanager_call('get', 'reported/labels', plugin=self.prometheus)
+        try:
+            return held['names']
+        except KeyError as missing:
+            raise trixd_client.Declined(f'trixd answered the label names without {missing}', 502) from missing
+
+
+    def get_label_values(self, label: str, exporter: str = '') -> list:
+        """
+        The values one label has in Prometheus; with an exporter named, among its series only.
+        """
+        held = self.alertmanager_call('get', f'reported/labels/{quote(label, safe="")}',
+                                      query={'exporter': exporter} if exporter else None, plugin=self.prometheus)
+        try:
+            return held['values']
+        except KeyError as missing:
+            # shown as an empty list it would read as a cluster without exporters or groups
+            raise trixd_client.Declined(f'trixd answered the values of {label} without {missing}', 502) from missing
+
+
+    def query_prometheus(self, promql) -> dict:
+        """
+        What Prometheus answers an expression over the last minutes, in the words of
+        Prometheus itself, which the page reads, and how many series it answered in all.
+        """
+        held = self.alertmanager_call('post', 'query', body={'promql': promql}, plugin=self.prometheus)
+        try:
+            return {'count': held['count'],
+                    'data': {'result': [{'metric': one['labels'], 'values': one['points']} for one in held['series']]}}
+        except KeyError as missing:
+            # shown as an empty chart it would read as an expression that matches nothing
+            raise trixd_client.Declined(f'trixd answered the query without {missing}', 502) from missing
+
+
     def get_luna_nodes(self):
         """
         This method will call the export API to export the Trinity Rules from the Prometheus Server

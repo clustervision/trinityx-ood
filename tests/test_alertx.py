@@ -78,12 +78,14 @@ def client(source):
 @pytest.fixture
 def trixd(monkeypatch):
     """trixd behind the page: each call is answered by what the test gives for its address,
-    and recorded in stand_in.calls as (method, address, body), its time limit in stand_in.timeouts."""
+    and recorded in stand_in.calls as (method, address, body), its time limit in stand_in.timeouts
+    and its query in stand_in.queries."""
     def stand_in(answers):
         def sender(method):
             def send(self, url, **sent):
                 stand_in.calls.append((method, url, sent.get('json')))
                 stand_in.timeouts.append(sent.get('timeout'))
+                stand_in.queries.append(sent.get('params'))
                 answer = answers(url) if callable(answers) else answers
                 if isinstance(answer, Exception):
                     raise answer
@@ -93,6 +95,7 @@ def trixd(monkeypatch):
             monkeypatch.setattr(requests.Session, method, sender(method))
     stand_in.calls = []
     stand_in.timeouts = []
+    stand_in.queries = []
     return stand_in
 
 
@@ -631,7 +634,6 @@ def test_no_way_to_alertmanager_is_left_in_the_page_or_the_routes(client, trixd,
     (tmp_path / 'admin.txt').write_text('a planted password')
     # setitem on the module's globals: the old build reads the folder from there, the new one never
     monkeypatch.setitem(app.Helper.app_url.__globals__, 'ALERT_MANAGER_DIR', str(tmp_path))
-    monkeypatch.setattr(app.Helper, 'detect_protocol', lambda self, host, port, timeout=2: 'http')
     assert client.post('/proxy_post?url=http://127.0.0.1:1/', json={}).status_code == 404
     page = client.get('/')
     assert page.status_code == 200
@@ -649,21 +651,17 @@ def test_the_alerts_read_every_minute_are_logged_only_when_trixd_refuses_them(cl
     assert 'this needs reader; you hold none' in caplog.text
 
 
-@pytest.mark.parametrize('url', ['http://elsewhere:9090/x.html', 'http://localhost:8080/', 'http://localhost:9090@elsewhere/',
-                                 'http://elsewhere/?localhost:9090', 'http://[broken/', 'file:///etc/passwd'])
-def test_the_proxy_reads_no_other_address_than_prometheus(client, monkeypatch, url):
-    asked = []
-    monkeypatch.setattr(app.requests, 'get', lambda url, **_: asked.append(url) or Answer(200, {}))
-    answer = client.get('/proxy', query_string={'url': url})
-    assert (asked, answer.status_code) == ([], 403)
-
-
-def test_what_prometheus_answers_is_never_a_page_of_the_portal(client, monkeypatch):
-    page = app.requests.Response()
-    page.status_code, page._content, page.headers['content-type'] = 200, b'<script></script>', 'text/html'
-    monkeypatch.setattr(app.requests, 'get', lambda url, **_: page)
-    answer = client.get('/proxy', query_string={'url': 'http://localhost:9090/graph'})
-    assert (answer.status_code, answer.mimetype) == (200, 'text/plain')
+def test_the_page_and_its_routes_reach_prometheus_through_trixd_only(client, trixd, monkeypatch):
+    """No route fetches an address it is given, and the page is told no address of Prometheus."""
+    fetched = []
+    monkeypatch.setattr(requests, 'get', lambda url, **_: fetched.append(url) or Answer(200, {}))
+    trixd(Answer(200, {}))
+    answer = client.get('/proxy', query_string={'url': 'http://localhost:9090/api/v1/labels'})
+    assert (answer.status_code, fetched) == (404, [])
+    page = client.get('/')
+    assert page.status_code == 200
+    assert fetched == [], 'the page was built by asking port 9090 which scheme it speaks'
+    assert 'PROMQL_URL' not in page.get_data(as_text=True) and ':9090' not in page.get_data(as_text=True)
 
 
 def test_the_rules_and_the_hosts_of_the_overview_are_read_through_trixd(client, trixd):
@@ -721,3 +719,58 @@ def test_hardware_answered_without_its_parts_is_refused_and_not_shown_as_a_node_
     trixd(Answer(200, {'count': 2}))
     answer = client.get('/get_inventory/node001.cluster')
     assert (answer.status_code, answer.get_json()) == (502, {'response': "trixd answered the hardware without 'components'"})
+
+
+PROMETHEUS = 'http://localhost:7071/api/v1/prometheus'
+
+
+@pytest.mark.parametrize('asked, sent, query, held', [
+    ('/promql/labels', 'reported/labels', None, {'count': 2, 'truncated': False, 'names': ['exporter', 'hostname']}),
+    ('/promql/label/luna_group/values', 'reported/labels/luna_group', None, {'count': 2, 'truncated': False, 'values': ['compute', 'gpu']}),
+    ('/promql/label/__name__/values?exporter=node&start=1&end=2', 'reported/labels/__name__', {'exporter': 'node'},
+     {'count': 1, 'truncated': False, 'values': ['node_load1']}),
+    ('/promql/label/no%3Fde%23/values', 'reported/labels/no%3Fde%23', None, {'count': 0, 'truncated': False, 'values': []})])
+def test_the_names_the_editor_and_the_wizard_complete_from_are_read_through_trixd(client, trixd, asked, sent, query, held):
+    """In the path and the words of Prometheus, which the editor's client asks and reads; only the exporter is passed on."""
+    trixd(Answer(200, held))
+    answer = client.get(asked)
+    assert answer.status_code == 200
+    assert answer.get_json() == {'status': 'success', 'data': held.get('names', held.get('values'))}
+    assert [(method, url) for method, url, _ in trixd.calls] == [('get', f'{PROMETHEUS}/{sent}')]
+    assert trixd.queries == [query]
+
+
+def test_an_expression_is_tried_through_trixd_and_charted_in_prometheus_words(client, trixd):
+    """Only the expression is sent on; the count of every series comes back beside the ones charted."""
+    series = [{'labels': {'luna_group': 'compute'}, 'points': [[1798465163, '9.2'], [1798465178, '9.4']]}]
+    trixd(Answer(200, {'count': 51, 'series': series}))
+    answer = client.post('/query_prometheus', json={'promql': 'avg(node_load1) by (luna_group) > 8', 'start': 0, 'query': 'up'})
+    assert answer.status_code == 200
+    assert answer.get_json() == {'count': 51, 'data': {'result': [
+        {'metric': {'luna_group': 'compute'}, 'values': [[1798465163, '9.2'], [1798465178, '9.4']]}]}}
+    assert trixd.calls == [('post', f'{PROMETHEUS}/query', {'promql': 'avg(node_load1) by (luna_group) > 8'})]
+
+
+@pytest.mark.parametrize('status, said', [(400, 'Prometheus does not take this expression: 1:24: parse error'),
+                                          (403, 'this needs manager; you hold reader'), (502, 'Prometheus is not answering')])
+def test_what_trixd_refuses_on_the_names_and_the_query_reaches_the_page_with_its_status(client, trixd, status, said):
+    trixd(Answer(status, {'message': said}))
+    for answer in (client.get('/promql/labels'), client.get('/promql/label/exporter/values'),
+                   client.post('/query_prometheus', json={'promql': 'up >'})):
+        assert (answer.status_code, answer.get_json()) == (status, {'response': said})
+
+
+@pytest.mark.parametrize('route, held, said', [
+    ('/promql/labels', {'count': 2}, "trixd answered the label names without 'names'"),
+    ('/promql/label/exporter/values', {'count': 2}, "trixd answered the values of exporter without 'values'"),
+    ('/query_prometheus', {'count': 2}, "trixd answered the query without 'series'")])
+def test_names_or_a_query_answered_without_their_content_are_refused_and_not_shown_as_nothing(client, trixd, route, held, said):
+    trixd(Answer(200, held))
+    answer = client.post(route, json={'promql': 'up'}) if route == '/query_prometheus' else client.get(route)
+    assert (answer.status_code, answer.get_json()) == (502, {'response': said})
+
+
+def test_a_query_that_is_not_a_document_is_refused_and_never_sent(client, trixd):
+    answer = client.post('/query_prometheus', data='[]', content_type='application/json')
+    assert answer.status_code == 400
+    assert trixd.calls == []

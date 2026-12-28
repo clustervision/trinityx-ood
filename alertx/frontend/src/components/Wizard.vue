@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, toRaw, reactive, watch, computed } from 'vue';
-import axios, { AxiosError } from 'axios';
+import axios from 'axios';
 import { punAppAssetUrl } from '@/utils/publicAssets';
 import { Line } from 'vue-chartjs';
 import {
@@ -19,44 +19,6 @@ import 'vue3-treeselect/dist/vue3-treeselect.css'
 
 ChartJS.register(Title, Tooltip, Legend, LineElement, PointElement, CategoryScale, LinearScale);
 
-
-interface activeTargets {
-  discoveredLabels: {
-    __address__: string;
-    __meta_filepath: string;
-    __metrics_path__: string;
-    __scheme__: string;
-    __scrape_interval__: string;
-    __scrape_timeout__: string;
-    exporter: string;
-    hostname: string;
-    job: string;
-    luna_group: string;
-  },
-  labels: {
-    exporter: string;
-    hostname: string;
-    instance: string;
-    job: string;
-    luna_group: string;
-  },
-  scrapePool: string;
-  scrapeUrl: string;
-  globalUrl: string;
-  lastError: string;
-  lastScrape: string;
-  lastScrapeDuration: number;
-  health: string;
-  scrapeInterval: string;
-  scrapeTimeout: string;
-};
-
-interface PrometheusMetrics {
-  metric: {
-    __name__: string;
-  };
-  value: [number, string];
-}[];
 
 interface WidgetForm {
   rule_name: string;
@@ -79,10 +41,6 @@ interface WidgetForm {
 
 const props = defineProps({
 
-  PrometheusServer: {
-    type: String,
-    required: true,
-  },
   url: {
     type: String,
     required: true,
@@ -134,6 +92,8 @@ const granularityMap: Record<string, string> = {
 };
 
 const chartData = ref<any>(null);
+// every series the query answered; the chart carries the first of them
+const seriesCount = ref(0);
 const chartOptions = ref<any>({
   responsive: true,
   plugins: {
@@ -150,13 +110,11 @@ let metrics = ref<string[]>([]);
 let metricsTree = ref<any[]>([]);
 let onModalHidden: (() => void) | null = null;
 
-const PrometheusServer = new URL(props.PrometheusServer);
-const PrometheusTarget = new URL(PrometheusServer.toString());
-PrometheusTarget.pathname = '/api/v1/targets';
-PrometheusTarget.searchParams.set('scrapePool', '');
-const PrometheusMetric = new URL(PrometheusServer.toString());
-PrometheusMetric.pathname = '/api/v1/query';
 const selectedMetric = ref(null);
+
+function reason(error: any): string {
+  return error.response?.data?.response || error.message;
+}
 
 function validateForm(): boolean {
   const activePane = document.querySelector('.tab-pane.active');
@@ -227,64 +185,35 @@ async function validatePrometheusQuery() {
     return { valid: false, error: 'Query cannot be empty' };
   }
   try {
-    const response = await axios.get(`${PrometheusMetric}`, {
-      params: { Query },
-    });
-    if (response.data.status === 'success') {
-      fetchGraphData();
-      return { valid: true, data: response.data.data };
-    } else {
-      return { valid: false, error: response.data.error };
-    }
+    const response = await axios.post(`${props.url}/query_prometheus`, { promql: Query });
+    seriesCount.value = response.data.count;
+    drawChart(response.data.data.result);
+    return { valid: true, data: response.data.data };
   } catch (err) {
-    let errorMsg = 'Unknown error';
-    if (err instanceof Error) {
-      errorMsg = err.message;
-    } else if (typeof err === 'string') {
-      errorMsg = err;
-    }
-    return { valid: false, error: errorMsg };
+    return { valid: false, error: reason(err) };
   }
 }
 
 /**
- * Fetch graph data from Prometheus
+ * Chart what the test answered
  */
-async function fetchGraphData() {
-  const now = Math.floor(Date.now() / 1000);
-  const start = now - 300; // last 5 minutes
-  const end = now;
-  const step = 15; // 15s resolution
-  const Query = constructQuery();
-  if (!Query || Query.trim() === '') {
-    return { valid: false, error: 'Query cannot be empty' };
+function drawChart(result: any[]) {
+  if (result.length === 0) {
+    chartData.value = {labels: [], datasets: []};
+    return;
   }
 
-  try {
-    const response = await axios.get(`${PrometheusServer}api/v1/query_range`, {
-      params: { query: Query, start, end, step}
-    });
-    const result = response.data.data.result;
-
-    if (result.length === 0) {
-      chartData.value = {labels: [], datasets: []};
-      return;
-    }
-
-    chartData.value = {
-      labels: result[0].values.map(([timestamp, _]: [number, string]) => new Date(timestamp * 1000).toLocaleTimeString()),
-      datasets: result.map((series: any) => ({
-        label: series.metric.luna_group || 'group',
-        data: series.values.map(([_, value]: [any, any]) => parseFloat(value)),
-        borderColor: 'rgba(75, 192, 192, 1)',
-        backgroundColor: 'rgba(75, 192, 192, 0.2)',
-        tension: 0.3,
-        fill: true
-      }))
-    };
-  } catch (error) {
-    console.error('Prometheus query error:', error);
-  }
+  chartData.value = {
+    labels: result[0].values.map(([timestamp, _]: [number, string]) => new Date(timestamp * 1000).toLocaleTimeString()),
+    datasets: result.map((series: any) => ({
+      label: series.metric.luna_group || 'group',
+      data: series.values.map(([_, value]: [any, any]) => parseFloat(value)),
+      borderColor: 'rgba(75, 192, 192, 1)',
+      backgroundColor: 'rgba(75, 192, 192, 0.2)',
+      tension: 0.3,
+      fill: true
+    }))
+  };
 }
 
 
@@ -470,34 +399,16 @@ function submitForm() {
 
 async function fetchTarget() {
   try {
-    const proxyUrl = `${props.url}/proxy?url=${PrometheusTarget}`;
-    const response = await axios.get(proxyUrl);
-    if (response.status === 200) {
-      const activeTargets = response.data.data.activeTargets;
-      activeTargets.forEach((target: activeTargets) => {
-        const group = target.labels?.luna_group;
-        const exporter = target.labels?.exporter;
-        const hostname = target.labels?.hostname;
-        if (group && !luna_groups.value.includes(group)) {
-          luna_groups.value.push(group);
-        }
-        if (exporter && !exporters.value.includes(exporter)) {
-          exporters.value.push(exporter);
-        }
-        if (hostname && !hostnames.value.includes(hostname)) {
-          hostnames.value.push(hostname);
-        }
-      });
-    }
+    const [exporter, group, host] = await Promise.all([
+      axios.get(`${props.url}/promql/label/exporter/values`),
+      axios.get(`${props.url}/promql/label/luna_group/values`),
+      axios.get(`${props.url}/get_hostnames`),
+    ]);
+    exporters.value = exporter.data.data;
+    luna_groups.value = group.data.data;
+    hostnames.value = host.data.hostnames;
   } catch (error: unknown) {
-    if (error instanceof AxiosError) {
-      error_message.value = `<strong>[Prometheus Server] :: Could not read from Prometheus Server. \n\t URL: ${PrometheusTarget}`;
-      error_message.value += `\n\t Please ensure Prometheus Server service is running and the port can be reached.</strong>`;
-    } else if (error instanceof Error) {
-      error_message.value = `<strong>[Prometheus Server] :: ${error.message}</strong>`;
-    }else {
-      error_message.value = `<strong>[Prometheus Server] :: ${error}</strong>`;
-    }
+    error_message.value = `[Prometheus Server] :: ${reason(error)}`;
   }
 }
 
@@ -546,34 +457,16 @@ function buildMetricsTree(metrics: string[]) {
 async function fetchMetrics(exporter: string) {
   metrics.value = [];
   metricsTree.value = [];
-  PrometheusMetric.searchParams.set('query', `avg by (__name__) ({__name__=~".*", exporter="${exporter}"})`);
   try {
-    const proxyUrl = `${props.url}/proxy?url=${PrometheusMetric}`;
-    const response = await axios.get(proxyUrl);
-    if (response.status === 200) {
-      const result = response.data.data.result;
-      result.forEach((MetricsResult: PrometheusMetrics) => {
-        const metric = MetricsResult.metric?.__name__;
-        if (metric && !metrics.value.includes(metric) && !metric.startsWith('go_') && !metric.startsWith('scrape_') && !metric.startsWith('process_') && !metric.startsWith('promhttp_')) {
-          metrics.value.push(metric);
-        }
-      });
-      if (metrics.value.length){
-        metricsTree.value = buildMetricsTree(metrics.value);
-      }
-      
+    const response = await axios.get(`${props.url}/promql/label/__name__/values`, { params: { exporter } });
+    metrics.value = response.data.data.filter((metric: string) =>
+      !metric.startsWith('go_') && !metric.startsWith('scrape_') && !metric.startsWith('process_') && !metric.startsWith('promhttp_'));
+    if (metrics.value.length){
+      metricsTree.value = buildMetricsTree(metrics.value);
     }
   } catch (error: unknown) {
-    if (error instanceof AxiosError) {
-      console.log(error.code);
-      console.log(error.message);
-    } else if (error instanceof Error) {
-      console.log(error.message);
-    }else {
-      console.log(error);
-    }
+    error_message.value = `[Prometheus Server] :: ${reason(error)}`;
   }
-
 }
 
 function constructQuery() {
@@ -706,7 +599,7 @@ watch(selectedMetric, (newVal) => {
         <div class="modal-body container-fluid">
           <div v-if="error_message">
             <div class="alert alert-danger alert-dismissible" role="alert">
-              <pre v-html="error_message" style="font-size: larger; margin-bottom: 0rem;"></pre>
+              <pre style="font-size: larger; margin-bottom: 0rem;"><strong>{{ error_message }}</strong></pre>
               </div>
           </div>
             <!-- Tab navigation (full width) -->
@@ -909,6 +802,7 @@ watch(selectedMetric, (newVal) => {
                   <div v-if="validationResult.valid" class="p-3">
                     <Line v-if="chartData" :data="chartData" :options="chartOptions" />
                     <div v-else>Loading chart...</div>
+                    <div v-if="chartData && seriesCount > chartData.datasets.length" class="text-muted">The chart shows {{ chartData.datasets.length }} of the {{ seriesCount }} series the query answers.</div>
                   </div>
                 </div>
               </div>

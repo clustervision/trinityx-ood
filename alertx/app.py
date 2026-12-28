@@ -32,10 +32,8 @@ __status__      = 'Development'
 
 import os
 import sys
-import requests
 import urllib3
 import json
-from urllib.parse import urlsplit
 from flask import Flask, render_template, request, jsonify, stream_with_context, Response
 from flask_cors import CORS
 from constant import LICENSE, APP_STATE, RELABEL_BATCH_SIZE
@@ -47,8 +45,6 @@ from helper import Helper
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 NODE_BATCH_SIZE = 10
-HTTP_CONNECT_TIMEOUT = 5
-HTTP_READ_TIMEOUT = 60
 
 LOGGER = Log.init_log('INFO')
 TABLE = 'monitor'
@@ -74,36 +70,6 @@ def sse_event(event_name, data):
     Format data as a Server-Sent Event.
     """
     return f"event: {event_name}\ndata: {json.dumps(data)}\n\n"
-
-
-@app.route('/proxy', methods=['GET'])
-def proxy():
-    """
-    AlertX proxy endpoint.
-    """
-    target_url = request.args.get('url')
-
-    if not target_url:
-        return jsonify({'error': 'URL parameter is required'}), 400
-
-    try:
-        address = urlsplit(target_url).netloc
-    except ValueError:
-        address = ''
-    # the address Helper.app_url gives the page
-    if address != f"{request.host.split(':')[0]}:9090":
-        return jsonify({'error': 'Only the Prometheus of this cluster can be read'}), 403
-
-    try:
-        response = requests.get(target_url, verify=False, timeout=(HTTP_CONNECT_TIMEOUT, HTTP_READ_TIMEOUT))
-        try:
-            return jsonify(response.json()), response.status_code
-        except ValueError:
-            return Response(response.content, status=response.status_code, content_type='text/plain')
-    except requests.exceptions.Timeout as exc:
-        return jsonify({'error': f'Upstream request timed out: {exc}'}), 504
-    except requests.exceptions.RequestException as exc:
-        return jsonify({'error': str(exc)}), 500
 
 
 @app.before_request
@@ -147,7 +113,7 @@ def home():
     This is the main method of application. It will Show Monitor Options.
     """
     url = Helper().app_url(request)
-    page = render_template("index.html", PROMQL_URL=url['PROMQL_URL'], APP_URL=url['APP_URL'])
+    page = render_template("index.html", APP_URL=url['APP_URL'])
     trixd = trixd_client.Trixd()
     # a refused sign-in shows at once, as the password prompt or trixd's message
     trixd.token()
@@ -262,6 +228,35 @@ def get_inventory(node: str):
     The hardware inventory of one node.
     """
     return jsonify(rest.Rest().get_inventory(node)), 200
+
+
+@app.route('/promql/labels', methods=['GET'])
+def promql_labels():
+    """
+    The label names the rule editor completes from. The path and the answer are the ones
+    its Prometheus client asks and reads.
+    """
+    return jsonify({'status': 'success', 'data': rest.Rest().get_labels()}), 200
+
+
+@app.route('/promql/label/<string:label>/values', methods=['GET'])
+def promql_label_values(label: str):
+    """
+    The values of one label, for the rule editor and the wizard; with an exporter named,
+    among its series only.
+    """
+    return jsonify({'status': 'success', 'data': rest.Rest().get_label_values(label, request.args.get('exporter', ''))}), 200
+
+
+@app.route('/query_prometheus', methods=['POST'])
+def query_prometheus():
+    """
+    Ask Prometheus an expression, which is how the wizard tries a rule before it is saved.
+    """
+    sent = request.get_json(silent=True)
+    if not isinstance(sent, dict):
+        return jsonify({FAILURE: 'Nothing was asked: the request carries no expression.'}), 400
+    return jsonify(rest.Rest().query_prometheus(sent.get('promql'))), 200
 
 
 @app.route('/save_nodes', methods=['POST'])

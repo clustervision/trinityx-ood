@@ -28,10 +28,6 @@ const props = defineProps({
     type: String,
     required: true,
   },
-  promQLurl: {
-    type: String,
-    required: true,
-  },
   configuration: Object,
   save_configuration: {
     type: Function,
@@ -226,7 +222,7 @@ const getComputedDisabled = (status: boolean | undefined) => computed({
               <div class="row">
                 <div class="col mb-6">
                   <label :for="`${props.configType}_exprInput_${index}`" class="form-label">Rule Expr</label>
-                  <PromQLEditor :url = "url" :promQLurl="promQLurl" :editor-id="`${props.configType}_editor_${props.configType}_${index}`" v-model:editorRule="ruleData.expr"><div class="promql"></div></PromQLEditor>
+                  <PromQLEditor :url = "url" :editor-id="`${props.configType}_editor_${props.configType}_${index}`" v-model:editorRule="ruleData.expr"><div class="promql"></div></PromQLEditor>
                   <input type="hidden" v-model="ruleData.expr" :id="`${props.configType}_rule_editor__${index}`" required class="form-control" />
                 </div>
               </div>

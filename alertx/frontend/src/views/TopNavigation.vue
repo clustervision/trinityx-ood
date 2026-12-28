@@ -5,7 +5,6 @@ import { appUrlFromRuntime, punAppAssetUrl } from '@/utils/publicAssets'
 
 const props = defineProps<{
   url: string
-  promQLurl: string
   configType: string
   configuration?: object
   save_configuration: (config: object) => void
@@ -53,7 +52,6 @@ const logoSrc = computed(() => punAppAssetUrl('static/img/logo.png'))
     </button>
     <Wizard
       :url="url"
-      :PrometheusServer="promQLurl"
       configType="generic"
       :configuration="configuration"
       :save_configuration="save_configuration"

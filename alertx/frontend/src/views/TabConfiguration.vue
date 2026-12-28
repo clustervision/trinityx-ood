@@ -37,10 +37,6 @@ const props = defineProps({
     type: String,
     required: true,
   },
-  promQLurl: {
-    type: String,
-    required: true,
-  },
   configuration: Object,
   updateClass: Function,
   ruleRow: Function,
@@ -118,11 +114,9 @@ const getComputedDisabled = (status: boolean | undefined) => computed({
     <div class="card">
       <h5 class="card-header">Rules</h5>
       <div class="card-body">
-          <!-- <Wizard :url="url" :PrometheusServer="promQLurl" configType="generic" :configuration="configuration" :save_configuration = "save_configuration" /> -->
           <RuleModals
             configType = "generic"
             :url = "url"
-            :promQLurl = "promQLurl"
             :configuration="configuration"
             :save_configuration = "save_configuration"
             :updateClass = "updateClass"
@@ -194,7 +188,6 @@ const getComputedDisabled = (status: boolean | undefined) => computed({
                       <RuleModals
                         configType = "generic"
                         :url = "url"
-                        :promQLurl = "promQLurl"
                         :configuration = "configuration"
                         :save_configuration = "save_configuration"
                         :updateClass = "updateClass"
