@@ -591,6 +591,14 @@ def test_a_silence_is_made_in_the_callers_name_whatever_the_page_says(client, tr
     assert trixd.calls == [('post', f'{ALERTMANAGER}/actions/silence', SILENCE)]
 
 
+def test_a_silence_planned_ahead_reaches_trixd_with_its_start(client, trixd):
+    planned = {**SILENCE, 'starts_at': '2999-01-01T10:00:00.000Z'}
+    trixd(Answer(200, {'silence_id': '4b1c', 'created_by': 'harry', 'starts_at': planned['starts_at']}))
+    answer = client.post('/save_silence', json=planned)
+    assert answer.status_code == 200
+    assert trixd.calls == [('post', f'{ALERTMANAGER}/actions/silence', planned)]
+
+
 def test_a_silence_is_ended_early_through_trixd(client, trixd):
     trixd(Answer(200, {'silence_id': '4b1c', 'expired_by': 'harry'}))
     answer = client.post('/expire_silence', json={'silence_id': '4b1c'})
