@@ -714,10 +714,6 @@ export default {
       type: String,
       required: true,
     },
-    promQLurl: {
-      type: String,
-      required: true,
-    },
   },
 
   setup(props) {

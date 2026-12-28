@@ -15,7 +15,6 @@ import TabService from './views/TabService.vue';
 import FooterBar from '@/views/FooterBar.vue';
 import { Modal } from 'bootstrap';
 
-const promQLurl = ref(window.PROMQL_URL || import.meta.env.VITE_PROMQL_URL);
 const GenericRulesFile = "/trinity/local/etc/prometheus_server/rules/trix.generic.rules";
 const ServiceRulesFile = "/trinity/local/etc/prometheus_server/rules/trix.service.rules";
 
@@ -445,7 +444,7 @@ let lastRead = 0;
 <template>
 
   <header>
-    <TopNavigation :url = "url" :promQLurl="promQLurl" configType="generic" :configuration="generic_config" :save_configuration = "save_configuration" />
+    <TopNavigation :url = "url" configType="generic" :configuration="generic_config" :save_configuration = "save_configuration" />
   </header>
 
   <div class="layout-wrapper layout-content-navbar">
@@ -510,7 +509,6 @@ let lastRead = 0;
                 :ContentType="ContentType"
                 @Toast="Toast"
                 :url = "url"
-                :promQLurl = "promQLurl"
                 :configuration = "generic_config"
                 :updateClass = "updateClass"
                 :ruleRow = "ruleRow"
@@ -519,7 +517,7 @@ let lastRead = 0;
 
             </div>
             <div class="tab-pane fade" id="tab-hardware" role="tabpanel">
-              <TabNodes :isActive="activeTab === 'hardware'" :url = "url" :promQLurl = "promQLurl" />
+              <TabNodes :isActive="activeTab === 'hardware'" :url = "url" />
             </div>
             <div class="tab-pane fade" id="tab-service" role="tabpanel">
               <TabService
@@ -531,7 +529,6 @@ let lastRead = 0;
                 :ContentType="ContentType"
                 @Toast="Toast"
                 :url = "url"
-                :promQLurl = "promQLurl"
                 :configuration = "service_config"
                 :updateClass = "updateClass"
                 :ruleRow = "ruleRow"
