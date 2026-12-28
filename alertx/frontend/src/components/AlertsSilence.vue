@@ -44,6 +44,12 @@ async function applySilence() {
   errorMessage.value = [];
   // trixd starts a silence now unless starts_at plans it ahead, and refuses a start in the past itself
   const starting: { starts_at?: string } = {};
+  // a half-filled start reads as empty, which would start the silence now
+  const startInput = document.getElementById('startAt') as HTMLInputElement | null;
+  if (startInput?.validity.badInput) {
+    errorMessage.value.push(`Start time is incomplete.`);
+    return;
+  }
   if (startAt.value !== '') {
     const startDate = new Date(startAt.value);
     if (isNaN(startDate.getTime())) {
@@ -112,6 +118,11 @@ onMounted(() => {
     modalElement.addEventListener("hidden.bs.modal", () => {
       emit("modal-close");
       startAt.value = '';
+      // a half-filled start is already '' to Vue, which then leaves the field as it is
+      const startInput = document.getElementById('startAt') as HTMLInputElement | null;
+      if (startInput) {
+        startInput.value = '';
+      }
       endAt.value = '';
       comment.value = '';
       errorMessage.value = [];
