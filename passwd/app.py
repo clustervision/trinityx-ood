@@ -32,7 +32,7 @@ __status__      = 'Development'
 
 import os
 from flask import Flask, render_template, request, jsonify
-from constant import LICENSE, INI_FILE, APP_STATE, HOME_ERROR
+from constant import LICENSE, APP_STATE, HOME_ERROR
 from log import Log
 from helper import Helper
 
@@ -54,12 +54,6 @@ def validate_home_directory():
         return
     if HOME_ERROR:
         return render_template("error.html", table="Change Password", data="", error=HOME_ERROR)
-    file_check = os.path.isfile(INI_FILE)
-    if file_check is False:
-        return render_template("error.html", table="Change Password", data="", error=f'Luna Configuration File: <strong>{INI_FILE}</strong> Not Found')
-    read_check = os.access(INI_FILE, os.R_OK)
-    if read_check is False:
-        return render_template("error.html", table="Change Password", data="", error=f'Luna Configuration File: <strong>{INI_FILE}</strong> is not readable.')
     return None
 
 
