@@ -3,7 +3,7 @@ import { ref, computed, watch } from 'vue'
 import { formatCount } from '../utils/progress.js'
 import { overviewOf } from '../utils/stages.js'
 import SplitBar from './SplitBar.vue'
-import { ICON_CHECK, ICON_BOOTING, ICON_WARNING, ICON_LAYERS, ICON_GRID, ICON_UNKNOWN } from '../utils/icons.js'
+import { ICON_CHECK, ICON_BOOTING, ICON_WARNING, ICON_PARKED, ICON_LAYERS, ICON_GRID, ICON_UNKNOWN } from '../utils/icons.js'
 
 const props = defineProps({
   images: { type: Array, default: () => [] },
@@ -27,10 +27,10 @@ const themeOptions = [
   { value: 'dark', label: 'Dark theme' },
 ]
 
-// failed/unknown split by reason, as Boot Overview does: the backend's group.failed
+// failed/parked/unknown split by reason, as Boot Overview does: the backend's group.failed
 // counts both.
 const totals = computed(() => {
-  const sum = { total: 0, booted: 0, booting: 0, failed: 0, unknown: 0 }
+  const sum = { total: 0, booted: 0, booting: 0, failed: 0, parked: 0, unknown: 0 }
   for (const image of props.images) {
     for (const group of image.groups) {
       const counts = overviewOf(group)
@@ -115,12 +115,19 @@ const pct = computed(() => (totals.value.total ? Math.round((totals.value.booted
         </span>
         <span class="stat-pill-value">{{ formatCount(totals.booting) }}</span>
       </div>
-      <div class="stat-pill-row pill-tan">
+      <div class="stat-pill-row pill-red">
         <span class="stat-pill-label">
           <span class="stat-pill-icon" v-html="ICON_WARNING" />
           <span class="stat-pill-text">Failed:</span>
         </span>
         <span class="stat-pill-value">{{ formatCount(totals.failed) }}</span>
+      </div>
+      <div class="stat-pill-row pill-tan">
+        <span class="stat-pill-label">
+          <span class="stat-pill-icon" v-html="ICON_PARKED" />
+          <span class="stat-pill-text">Parked:</span>
+        </span>
+        <span class="stat-pill-value">{{ formatCount(totals.parked) }}</span>
       </div>
       <div class="stat-pill-row pill-neutral">
         <span class="stat-pill-label">
