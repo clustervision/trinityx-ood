@@ -111,6 +111,7 @@ function showNodes(row, reason) {
                   :booting="row.counts.booting"
                   :unknown="row.counts.unknown"
                   :failed="row.counts.failed"
+                  :parked="row.counts.parked"
                   :total="row.counts.total"
                   :blocks="10"
                 />

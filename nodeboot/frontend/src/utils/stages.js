@@ -1,7 +1,7 @@
 // Boot Overview counts come from the backend's group.overview and the Boot Progress /
 // Not Booted blocks from group.progress and data.progress, all computed with the CLI's
 // own code so the web view and `luna boot status -l` agree. Nothing here recounts.
-// failed/unknown stay ours, from failedReasons, because the Nodes list behind those
+// failed/parked/unknown stay ours, from failedReasons, because the Nodes list behind those
 // counts is keyed on the same reasons.
 
 function countReason(group, reason) {
@@ -12,6 +12,7 @@ export function overviewOf(group) {
   return {
     ...group.overview,
     failed: countReason(group, 'error'),
+    parked: countReason(group, 'parked'),
     unknown: countReason(group, 'not_started'),
     total: group.total,
     booting: group.booting,

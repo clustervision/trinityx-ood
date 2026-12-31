@@ -201,6 +201,15 @@ def test_operator_actions(app_module, node):
         assert app_module.OPERATOR_ACTIONS[step], step
 
 
+def test_refused_action_holds_for_a_refused_sign_in(app_module, node):
+    # refused is lpart's safety stop or a refused sign-in; luna node show tells which
+    nodes = {'test01': node('compute01')}
+    monitor = {'test01': {'state': 'install.refused', 'status': '500', 'updated': _stamp(1)}}
+    row = app_module.boot_view(monitor, nodes, ['test01'])['notBooted'][0]
+    assert row['condition'] == 'parked' and row['step'] == 'refused'
+    assert row['action'] == 'check the node details in Luna; reboot if it stays refused'
+
+
 def test_installer_500_is_failed(app_module, node):
     # a 500 from the installer is what the daemon classes as failed
     nodes, monitor = _cohort(node)

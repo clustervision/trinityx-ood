@@ -7,6 +7,7 @@ const props = defineProps({
   booting: { type: Number, default: 0 },
   unknown: { type: Number, default: 0 },
   failed: { type: Number, default: 0 },
+  parked: { type: Number, default: 0 },
   total: { type: Number, default: 0 },
   blocks: { type: Number, default: null },
   labels: { type: Boolean, default: false },
@@ -31,7 +32,7 @@ onMounted(() => {
 })
 onUnmounted(() => resizeObserver?.disconnect())
 
-const cells = computed(() => distributeBlocks(props.booted, props.booting, props.failed, props.unknown, props.total, props.blocks || fitted.value))
+const cells = computed(() => distributeBlocks(props.booted, props.booting, props.failed, props.unknown, props.total, props.blocks || fitted.value, props.parked))
 
 // each label starts on the first pill of its colour, measured in pixels from the
 // pill layout (3px gap), so the word and the colour line up exactly
@@ -40,7 +41,7 @@ const segments = computed(() => {
   const n = cells.value.length
   const pill = (trackWidth.value - (n - 1) * GAP) / n
   const out = []
-  for (const [key, count] of [['booted', props.booted], ['booting', props.booting], ['unknown', props.unknown], ['failed', props.failed]]) {
+  for (const [key, count] of [['booted', props.booted], ['booting', props.booting], ['unknown', props.unknown], ['parked', props.parked], ['failed', props.failed]]) {
     if (!count) continue
     const first = cells.value.indexOf(`b-${key}`)
     const run = cells.value.filter((c) => c === `b-${key}`).length

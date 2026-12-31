@@ -245,10 +245,12 @@ def _sum_group_counts(groups):
 # What the operator does about a node whose install stopped, by the step the
 # node reports (TRIX-2320). The states come from the installer template: lpart
 # parks a node on a safety or fatal exit, sanitize erases the disks and stops,
-# any other failure is install.error and retries by itself.
+# any other failure is install.error and retries by itself. A refused sign-in
+# reports refused too, and carries on by itself once Luna lets the node in;
+# either way Luna has the reason, in luna node show.
 OPERATOR_ACTIONS = {
     'degraded': 'replace the disk, reinstall with install_mode full',
-    'refused': 'fix the cause in Luna, reboot the node',
+    'refused': 'check the node details in Luna; reboot if it stays refused',
     'fatal': 'fix the cause in Luna, reboot the node',
     'sanitized': 'none, or reinstall',
     'error': 'watch; it retries by itself',

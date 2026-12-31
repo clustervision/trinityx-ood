@@ -7,6 +7,9 @@ export const ICON_BOOTING =
 export const ICON_WARNING =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3L22 20H2L12 3Z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="16" x2="12" y2="16.01"></line></svg>'
 
+export const ICON_PARKED =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="10" y1="9" x2="10" y2="15"></line><line x1="14" y1="9" x2="14" y2="15"></line></svg>'
+
 export const ICON_CONSOLE =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M7 9l3 3-3 3"></path><line x1="12" y1="15" x2="16" y2="15"></line></svg>'
 
